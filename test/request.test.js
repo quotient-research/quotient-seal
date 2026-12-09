@@ -19,7 +19,9 @@ test('the name replaces slashes, backslashes and control characters with _ (the 
   assert.equal(cleanFileName('Zoë 写真.jpg'), 'Zoë 写真.jpg');
   // Bidirectional controls could make a name read as another extension; C1 controls go too.
   assert.equal(cleanFileName('invoice\u202Efdp.exe'), 'invoice_fdp.exe');
-  assert.equal(cleanFileName('a\u2066b\u2069c\u200Fd\u061Ce\u0085f'), 'a_b_c_d_e_f');
+  assert.equal(cleanFileName('a\u2066b\u2069c\u200Fd\u061Ce\u0085f'), 'a_b_c_d_e_f'); // Line and paragraph separators and invisible characters could hide part of the name or its real extension.
+  assert.equal(cleanFileName('a\u2028b\u2029c\u200Bd\u2060e\uFEFFf'), 'a_b_c_d_e_f');
+  assert.equal(cleanFileName('report.pdf\u2028\u2028.exe'), 'report.pdf__.exe');
 });
 
 test('the name is cut to 255 characters without splitting a surrogate pair', () => {

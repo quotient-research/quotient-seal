@@ -14,6 +14,9 @@ export const MAX_RECIPIENTS = 64;
 
 const GUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const HEX64 = /^[0-9a-fA-F]{64}$/;
+const NAME_REPLACED =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: the Phone’s name rule replaces control characters
+  /[\\/\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
 const MIME = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/;
 
 /** A small table for common files; anything else is application/octet-stream unless --type says otherwise. */
@@ -66,15 +69,16 @@ const TYPES = /** @type {Record<string, string>} */ ({
 });
 
 /**
- * The name the Phone will show: `/`, `\`, C0 and C1 control characters (U+0000–U+001F, U+007F–U+009F) and the
- * Unicode bidirectional controls (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069) become `_`, cut to 255 UTF-16
- * code units without splitting a surrogate pair. A bidirectional control could make "invoice\u202Efdp.exe" read as a
- * PDF on the approval screen; the Phone refuses a request whose name holds one.
+ * The name the Phone will show: `/`, `\`, C0 and C1 control characters (U+0000–U+001F, U+007F–U+009F), the
+ * Unicode bidirectional controls (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069), the line and paragraph
+ * separators (U+2028, U+2029) and the invisible U+200B, U+2060 and U+FEFF become `_`, cut to 255 UTF-16 code units
+ * without splitting a surrogate pair. A bidirectional control could make "invoice\u202Efdp.exe" read as a PDF on the
+ * approval screen, and a separator or an invisible character can push the real extension out of sight; the Phone
+ * refuses a request whose name holds one (CONTRACT §1).
  * @param {string} name
  */
 export function cleanFileName(name) {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: the Phone’s name rule replaces control characters
-  const replaced = name.replace(/[\\/\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '_');
+  const replaced = name.replace(NAME_REPLACED, '_');
   let out = '';
   for (const ch of replaced) {
     if (out.length + ch.length > 255) break;
