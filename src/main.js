@@ -20,7 +20,7 @@ The Owner approves it by scanning a code with the Terminal app on their phone.
 Usage:
   quotient-seal <file> --folder <name or id> --to <name or 0x…> [--to …]
                 [--type <mime>] [--qr <png path>] [--json] [--no-wait | --wait <minutes>]
-                [--accept-key-change <0x…>]
+                [--accept-key-change <0x…>] [--follow-links]
   quotient-seal folders                      the Qfolders this access key covers
   quotient-seal people --folder <name or id> who can receive a sealed file there
   quotient-seal status <uploadId>            what became of a seal request
@@ -41,6 +41,7 @@ const OPTIONS = /** @type {const} */ ({
   'no-wait': { type: 'boolean' },
   wait: { type: 'string' },
   'accept-key-change': { type: 'string', multiple: true },
+  'follow-links': { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean' },
 });
@@ -164,6 +165,7 @@ export async function main(argv, io) {
       noWait: values['no-wait'] === true,
       waitMinutes,
       acceptKeyChanges: values['accept-key-change'] ?? [],
+      followLinks: values['follow-links'] === true,
       color: io.stdout.isTTY === true && !io.env.NO_COLOR,
       signal,
       pollIntervalMs: io.pollIntervalMs ?? 3000,

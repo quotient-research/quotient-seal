@@ -3,10 +3,10 @@
 // Sealing a file (CONTRACT §5): check the people, encrypt, write the seal request, upload, show the code, wait.
 
 import { createHash, randomUUID } from 'node:crypto';
-import { open, stat, writeFile } from 'node:fs/promises';
+import { open, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ciphertextSize, encryptBody, makeTempDir } from './body.js';
+import { ciphertextSize, encryptBody, makeTempDir, openInput } from './body.js';
 import { HttpError } from './http.js';
 import { sealLink } from './link.js';
 import { GUID, requestStatus, resolveFolder, sealedRecipients, serverInfo } from './mainframe.js';
@@ -34,7 +34,7 @@ export const INSTRUCTIONS = [
  * @typedef {{
  *   client: import('./http.js').Client, out: import('./output.js').Output, configDir: string,
  *   file: string, folder: string, to: string[], type?: string, qrPath?: string, noWait: boolean,
- *   waitMinutes?: number, acceptKeyChanges: string[], color: boolean, signal?: AbortSignal,
+ *   waitMinutes?: number, acceptKeyChanges: string[], followLinks?: boolean, color: boolean, signal?: AbortSignal,
  *   pollIntervalMs: number, retryDelayMs: number
  * }} SealOptions
  */
@@ -69,12 +69,24 @@ export class StoppedError extends Error {
  * @param {SealOptions} o
  */
 export async function seal(o) {
+  // The file is opened once, here, and everything after reads that handle.
+  const input = await openInput(o.file, { followLinks: o.followLinks });
+  try {
+    return await sealOpened(o, input);
+  } finally {
+    await input.handle.close();
+  }
+}
+
+/**
+ * @param {SealOptions} o
+ * @param {{ handle: import('node:fs/promises').FileHandle, size: number }} input
+ */
+async function sealOpened(o, input) {
   const { client, out, signal } = o;
 
   // What the file is, before anything is sent.
-  const info = await stat(o.file).catch(() => null);
-  if (!info) throw new Error(`Can't read ${o.file}.`);
-  if (!info.isFile()) throw new Error(`${o.file} is not a file.`);
+  const info = { size: input.size };
   if (info.size > MAX_PLAIN_SIZE) throw new Error('Sealed files can be at most 4 GB (less 1 MB).');
   const name = cleanFileName(basename(o.file));
   const type = typeFor(name, o.type);
@@ -112,7 +124,7 @@ export async function seal(o) {
   try {
     out.note('Encrypting…');
     const body = await encryptBody({
-      source: o.file,
+      source: input.handle,
       dest: join(temp.dir, 'body.age'),
       expectedSize: info.size,
       recipients: recipients.map((r) => r.x25519),

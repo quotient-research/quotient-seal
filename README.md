@@ -77,7 +77,7 @@ node src/cli.js --help        # or: npm link, then quotient-seal --help
 ```
 quotient-seal <file> --folder <name or id> --to <name or 0x…> [--to …]
               [--type <mime>] [--qr <png path>] [--json] [--no-wait | --wait <minutes>]
-              [--accept-key-change <0x…>]
+              [--accept-key-change <0x…>] [--follow-links]
 quotient-seal folders                       the Qfolders this access key covers
 quotient-seal people --folder <name or id>  who can receive a sealed file there
 quotient-seal status <uploadId>             what became of a seal request
@@ -91,6 +91,7 @@ quotient-seal cancel <uploadId>             cancel a seal request that is waitin
 - `--json`: print one JSON object per line on stdout, and nothing else: `{"event":"waiting","uploadId":…,"link":…,"qrPng":…}`, then `{"event":"sealed","uploadId":…,"fileId":…}`, or `declined`, `expired`, `failed`, `stopped`, or `{"event":"error","message":…}`. `folders`, `people`, `status` and `cancel` print one event each.
 - `--no-wait`: show the code and exit 4 straight away. `--wait <minutes>`: stop waiting after that long. Without either, it waits until the request is sealed, declined or expires (24 hours).
 - `--accept-key-change <0x…>`: see "Changed keys" below.
+- `--follow-links`: seal what a symbolic link points to. Without it the tool refuses a link, so a link in a file tree someone else gave you (an archive, a cloned repository) can't send another file, such as an SSH key, under an innocent name. The name sealed is the link's own.
 
 A seal request waits on the Mainframe for up to 24 hours. Ctrl-C stops waiting, not the request: check it later with `quotient-seal status <uploadId>`, or cancel it with `quotient-seal cancel <uploadId>`. Ctrl-C before the code is shown cancels the upload.
 
@@ -116,7 +117,7 @@ quotient-seal remembers each person's Encryption key per Mainframe in `~/.config
 
 ## What it can and can't see
 
-- It reads only the file you name. It writes only the temporary encrypted copy (in a new private directory under the system's temporary directory, deleted on every exit, Ctrl-C included), the PNG when you ask for one, and its own `known-keys.json`.
+- It reads only the file you name, and only a regular file. It opens it once, without following a symbolic link (unless `--follow-links`), and encrypts from that same open file, so the file it checked is the file it sends. It writes only the temporary encrypted copy (in a new private directory under the system's temporary directory, deleted on every exit, Ctrl-C included), the PNG when you ask for one, and its own `known-keys.json`.
 - It talks only to the Mainframe you configured, at that address's `/api`, with your access key. It never follows a redirect (so the key can't be sent anywhere else), sends no telemetry and makes no other network calls.
 - It never prints the access key, in text, JSON or errors. Errors name the request's method, path and status, not what the Mainframe said.
 - Everything the Mainframe sends is treated as untrusted. Names of Qfolders and people have control characters, escape sequences and bidirectional overrides removed before they reach the terminal, so a name can't rewrite the screen or slip instructions to an agent. Each person's key is checked against their signed statement here, never on the Mainframe's word.

@@ -4,7 +4,7 @@
 // is written, so a 4 GB file never sits in memory.
 
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { constants, mkdtempSync, rmSync } from 'node:fs';
 import { chmod, open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -71,20 +71,61 @@ function headerLengthOf(prefix) {
 }
 
 /**
- * Encrypts `source` to `recipients` (lowercase X25519 hex) into `dest`, a new file.
- * @param {{ source: string, dest: string, expectedSize: number, recipients: string[], signal?: AbortSignal }} options
+ * Opens the file to seal, once. The handle is what gets encrypted, so the file checked is the file sent: nothing can
+ * swap the path in between. A symbolic link is refused unless `followLinks` (a link in a file tree from someone else
+ * could otherwise pass off ~/.ssh/id_ed25519 as "summary.pdf"), and anything but a regular file is refused. The
+ * caller closes the handle.
+ * @param {string} path
+ * @param {{ followLinks?: boolean }} [options]
+ * @returns {Promise<{ handle: import('node:fs/promises').FileHandle, size: number }>}
+ */
+export async function openInput(path, { followLinks = false } = {}) {
+  // O_NONBLOCK so a named pipe is refused below instead of blocking the open; regular files ignore it.
+  const flags = constants.O_RDONLY | (followLinks ? 0 : (constants.O_NOFOLLOW ?? 0)) | (constants.O_NONBLOCK ?? 0);
+  /** @type {import('node:fs/promises').FileHandle} */
+  let handle;
+  try {
+    handle = await open(path, flags);
+  } catch (err) {
+    const code = /** @type {NodeJS.ErrnoException} */ (err).code;
+    // Linux and macOS answer ELOOP for a link opened with O_NOFOLLOW; the BSDs answer EMLINK.
+    if (!followLinks && (code === 'ELOOP' || code === 'EMLINK')) {
+      throw new Error(
+        `${path} is a symbolic link, and quotient-seal doesn't follow links: a link can make another file go out under this name. ` +
+          'Seal the file it points to, or add --follow-links if you mean to send what it points to.',
+      );
+    }
+    if (code === 'ENOENT') throw new Error(`${path} doesn't exist.`);
+    throw new Error(`Can't read ${path} (${code ?? 'unknown error'}).`);
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new Error(`${path} is not a regular file.`);
+    return { handle, size: info.size };
+  } catch (err) {
+    await handle.close();
+    throw err;
+  }
+}
+
+/**
+ * Encrypts what `source` holds (an open handle, read from the start) to `recipients` (lowercase X25519 hex) into
+ * `dest`, a new file. The caller owns and closes `source`.
+ * @param {{
+ *   source: import('node:fs/promises').FileHandle, dest: string, expectedSize: number, recipients: string[],
+ *   signal?: AbortSignal
+ * }} options
  * @returns {Promise<{ size: number, sha256: string, plainSize: number, headerLength: number, headerSha256: string }>}
  */
 export async function encryptBody({ source, dest, expectedSize, recipients, signal }) {
   const encrypter = new Encrypter();
   for (const hex of recipients) encrypter.addRecipient(ageRecipient(Buffer.from(hex, 'hex')));
 
-  const input = await open(source, 'r');
   const output = await open(dest, 'wx', 0o600);
   try {
     let plainSize = 0;
     const counted = /** @type {ReadableStream<Uint8Array>} */ (
-      Readable.toWeb(input.createReadStream({ autoClose: false }))
+      Readable.toWeb(source.createReadStream({ autoClose: false, start: 0 }))
     ).pipeThrough(
       new TransformStream({
         transform(chunk, controller) {
@@ -125,6 +166,5 @@ export async function encryptBody({ source, dest, expectedSize, recipients, sign
     return { size, sha256: hash.digest('hex'), plainSize, headerLength, headerSha256 };
   } finally {
     await output.close();
-    await input.close();
   }
 }

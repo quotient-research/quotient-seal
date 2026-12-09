@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
@@ -393,6 +393,32 @@ test('a missing file, a directory or a too-big name is refused before anything i
   assert.equal((await run([join(work, 'missing.bin'), '--folder', FOLDER, '--to', 'bob'])).code, 1);
   assert.equal((await run([work, '--folder', FOLDER, '--to', 'bob'])).code, 1);
   assert.equal(mf.sessions.size, 0);
+});
+
+test('a symbolic link is refused before anything is sent, unless --follow-links', {
+  skip: process.platform === 'win32' ? 'symbolic links need privileges on Windows' : false,
+}, async () => {
+  const link = join(work, 'summary.pdf');
+  await symlink(file, link);
+  try {
+    const refused = await run([link, '--folder', FOLDER, '--to', 'bob']);
+    assert.equal(refused.code, 1);
+    assert.match(refused.stderr, /symbolic link.*--follow-links/s);
+    assert.equal(mf.log.length, 0);
+    assert.equal(mf.sessions.size, 0);
+
+    const followed = await run([link, '--folder', FOLDER, '--to', 'bob', '--follow-links', '--no-wait']);
+    assert.equal(followed.code, 4, followed.stderr);
+    const [session] = mf.sessions.values();
+    const d = new Decrypter();
+    d.addIdentity(owner.ageIdentity);
+    const request = JSON.parse(new TextDecoder().decode(await d.decrypt(session.request)));
+    // The name is the link's, as the person typed it; the contents are what it points to.
+    assert.equal(request.name, 'summary.pdf');
+    assert.equal(request.size, plain.length);
+  } finally {
+    await rm(link);
+  }
 });
 
 test('folders lists id and name, cleaned', async () => {

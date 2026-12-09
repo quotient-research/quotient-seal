@@ -4,13 +4,13 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { promisify } from 'node:util';
 import { Decrypter } from 'age-encryption';
-import { ciphertextSize, encryptBody, makeTempDir } from '../src/body.js';
+import { ciphertextSize, encryptBody, makeTempDir, openInput } from '../src/body.js';
 import { makePerson } from './helpers/identities.js';
 
 /** @type {string} */
@@ -53,12 +53,13 @@ async function sealSample(size) {
   await writeFile(source, plain);
   const temp = await makeTempDir();
   const dest = join(temp.dir, 'body.age');
+  const input = await openInput(source);
   const result = await encryptBody({
-    source,
+    source: input.handle,
     dest,
     expectedSize: size,
     recipients: people.map((p) => p.publicKey),
-  });
+  }).finally(() => input.handle.close());
   return { people, plain, source, dest, temp, result };
 }
 
@@ -106,12 +107,72 @@ test('a file whose size changed since it was measured is refused', async () => {
   const source = join(work, 'changing.bin');
   await writeFile(source, randomBytes(1000));
   const temp = await makeTempDir();
+  const input = await openInput(source);
   try {
     await assert.rejects(
-      encryptBody({ source, dest: join(temp.dir, 'b.age'), expectedSize: 999, recipients: [makePerson().publicKey] }),
+      encryptBody({
+        source: input.handle,
+        dest: join(temp.dir, 'b.age'),
+        expectedSize: 999,
+        recipients: [makePerson().publicKey],
+      }),
       /changed/,
     );
   } finally {
+    await input.handle.close();
+    temp.removeSync();
+  }
+});
+
+test('the file to seal is opened once, without following a symbolic link unless asked', {
+  skip: process.platform === 'win32' ? 'symbolic links need privileges on Windows' : false,
+}, async () => {
+  const secret = join(work, 'id_ed25519');
+  await writeFile(secret, 'not really a key');
+  const link = join(work, 'summary.pdf');
+  await symlink(secret, link);
+  await assert.rejects(openInput(link), (/** @type {Error} */ err) => {
+    assert.match(err.message, /symbolic link/);
+    assert.match(err.message, /--follow-links/);
+    return true;
+  });
+  const followed = await openInput(link, { followLinks: true });
+  try {
+    assert.equal(followed.size, 'not really a key'.length);
+    assert.equal((await followed.handle.readFile('utf8')).toString(), 'not really a key');
+  } finally {
+    await followed.handle.close();
+  }
+});
+
+test('the file to seal must be a regular file: a directory, a named pipe or a missing path is refused', {
+  skip: process.platform === 'win32' ? 'no named pipes in the file system on Windows' : false,
+}, async () => {
+  await assert.rejects(openInput(work), /not a regular file/);
+  await assert.rejects(openInput(join(work, 'missing.bin')), /doesn.t exist/);
+  const fifo = join(work, 'pipe');
+  await promisify(execFile)('mkfifo', [fifo]);
+  // A named pipe would block a plain open until something writes to it; it is refused at once instead.
+  await assert.rejects(openInput(fifo), /not a regular file/);
+});
+
+test('what is encrypted is what the handle holds, even if the path is replaced after it was opened', async () => {
+  const people = [makePerson(), makePerson()];
+  const path = join(work, 'swap.bin');
+  const original = randomBytes(5000);
+  await writeFile(path, original);
+  const input = await openInput(path);
+  await rename(path, `${path}.old`);
+  await writeFile(path, randomBytes(5000));
+  const temp = await makeTempDir();
+  try {
+    const dest = join(temp.dir, 'b.age');
+    await encryptBody({ source: input.handle, dest, expectedSize: 5000, recipients: people.map((p) => p.publicKey) });
+    const d = new Decrypter();
+    d.addIdentity(people[0].ageIdentity);
+    assert.ok(Buffer.from(await d.decrypt(await readFile(dest))).equals(original));
+  } finally {
+    await input.handle.close();
     temp.removeSync();
   }
 });
