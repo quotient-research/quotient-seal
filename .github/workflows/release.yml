@@ -1,0 +1,36 @@
+name: Release
+
+# Publishes to npm when a version tag (v*) is pushed, with npm trusted publishing: no npm token exists anywhere.
+# npm only accepts it once the package's trusted publisher is set to this repository and this workflow file
+# (an Owner step; see "Releases" in the README). Until then this job fails at the publish step.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+      - name: The tag matches package.json
+        run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
+      - run: sudo apt-get update -q && sudo apt-get install -y -q age
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm publish --provenance --access public --ignore-scripts
