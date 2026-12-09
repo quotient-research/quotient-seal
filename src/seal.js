@@ -3,7 +3,8 @@
 // Sealing a file (CONTRACT §5): check the people, encrypt, write the seal request, upload, show the code, wait.
 
 import { createHash, randomUUID } from 'node:crypto';
-import { open, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, open } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ciphertextSize, encryptBody, makeTempDir, openInput } from './body.js';
@@ -90,6 +91,8 @@ async function sealOpened(o, input) {
   if (info.size > MAX_PLAIN_SIZE) throw new Error('Sealed files can be at most 4 GB (less 1 MB).');
   const name = cleanFileName(basename(o.file));
   const type = typeFor(name, o.type);
+  // Refuse a --qr path that is taken now, not after the upload; writeQr checks again when it creates the file.
+  const qrPng = o.qrPath ? await newQrPath(o.qrPath) : null;
 
   // Who it is for, checked here and not on the Mainframe's word.
   const { serverId } = await serverInfo(client, signal);
@@ -190,12 +193,7 @@ async function sealOpened(o, input) {
 
     const link = sealLink({ serverId, uploadId: id, requestHash });
     const matrix = qrMatrix(link);
-    /** @type {string | null} */
-    let qrPng = null;
-    if (o.qrPath) {
-      qrPng = resolve(o.qrPath);
-      await writeFile(qrPng, encodePng(matrix), { mode: 0o644 });
-    }
+    if (qrPng) await writeQr(qrPng, encodePng(matrix));
     shown = true;
     out.event({ event: 'waiting', uploadId: id, link, qrPng });
     out.printCode(renderTerminal(matrix, { color: o.color }));
@@ -219,6 +217,50 @@ async function sealOpened(o, input) {
     throw err;
   } finally {
     temp.removeSync();
+  }
+}
+
+/** @param {string} path */
+const qrTaken = (path) =>
+  new Error(
+    `${path} already exists. quotient-seal writes the QR code only to a new file, so nobody can swap the image or ` +
+      'point the path elsewhere. Choose a new path, ideally in a new private directory (mktemp -d).',
+  );
+
+/**
+ * The absolute --qr path, refused when something (a file, a directory, a link) is already there.
+ * @param {string} path
+ */
+async function newQrPath(path) {
+  const full = resolve(path);
+  if (await lstat(full).catch(() => null)) throw qrTaken(full);
+  return full;
+}
+
+/**
+ * Writes the PNG to a new file readable only by this user. O_EXCL with O_CREAT refuses anything already at the path,
+ * a link included (another user on a shared computer could have planted one), and O_NOFOLLOW says so twice.
+ * @param {string} path
+ * @param {Uint8Array} png
+ */
+async function writeQr(path, png) {
+  /** @type {import('node:fs/promises').FileHandle} */
+  let handle;
+  try {
+    handle = await open(
+      path,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0),
+      0o600,
+    );
+  } catch (err) {
+    const code = /** @type {NodeJS.ErrnoException} */ (err).code;
+    if (code === 'EEXIST' || code === 'ELOOP') throw qrTaken(path);
+    throw new Error(`Can't write the QR code to ${path} (${code ?? 'unknown error'}).`);
+  }
+  try {
+    await handle.writeFile(png);
+  } finally {
+    await handle.close();
   }
 }
 

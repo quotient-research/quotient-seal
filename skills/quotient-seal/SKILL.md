@@ -23,10 +23,11 @@ A sealed file can only be opened by the people it is for. You run `quotient-seal
    quotient-seal people --folder "<Qfolder>"
    ```
 
-2. Run it, with `--json` so you can read the events, and `--qr` if your interface can show an image:
+2. Run it, with `--json` so you can read the events, and `--qr` if your interface can show an image. Write the image into a new private directory, never a fixed path such as `/tmp/quotient-seal-code.png` (on a shared computer someone else could create that path first and swap the image the Owner scans):
 
    ```sh
-   quotient-seal "<file>" --folder "<Qfolder>" --to "<name or 0x…>" [--to …] --json --qr /tmp/quotient-seal-code.png
+   qrdir="$(mktemp -d)"
+   quotient-seal "<file>" --folder "<Qfolder>" --to "<name or 0x…>" [--to …] --json --qr "$qrdir/code.png"
    ```
 
    The first line is `{"event":"waiting","uploadId":…,"link":…,"qrPng":…}`. Leave the command running.

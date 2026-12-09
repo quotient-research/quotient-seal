@@ -4,8 +4,8 @@
 
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { existsSync, symlinkSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
@@ -212,6 +212,7 @@ test('seals a file: the Phone finds exactly what it checks, and the tool reports
   assert.match(out.stdout, /[▀▄█]/u);
   assert.match(out.stdout, /Sealed/);
   assert.deepEqual([...(await readFile(png)).subarray(0, 4)], [137, 80, 78, 71]);
+  if (process.platform !== 'win32') assert.equal((await stat(png)).mode & 0o777, 0o600, 'the PNG is private');
 
   // Nothing secret or hostile reaches the terminal.
   assert.ok(!out.stdout.includes(KEY) && !out.stderr.includes(KEY));
@@ -481,6 +482,56 @@ test('help and version', async () => {
   assert.match(version.stdout, /^\d+\.\d+\.\d+\n$/);
   assert.equal((await run([])).code, 1);
   assert.equal((await run(['--bogus'])).code, 1);
+});
+
+test('--qr refuses a path that is already taken, a planted link included, before anything is sent', {
+  skip: process.platform === 'win32' ? 'symbolic links need privileges on Windows' : false,
+}, async () => {
+  const taken = join(work, 'taken.png');
+  await writeFile(taken, 'someone else’s image');
+  const target = join(work, 'victim.txt');
+  await writeFile(target, 'keep me');
+  const planted = join(work, 'planted.png');
+  await symlink(target, planted);
+  try {
+    for (const path of [taken, planted]) {
+      const out = await run([file, '--folder', FOLDER, '--to', 'bob', '--qr', path]);
+      assert.equal(out.code, 1);
+      assert.match(out.stderr, /already exists.*mktemp -d/s);
+    }
+    assert.equal(mf.sessions.size, 0);
+    assert.equal(await readFile(taken, 'utf8'), 'someone else’s image');
+    assert.equal(await readFile(target, 'utf8'), 'keep me');
+  } finally {
+    await rm(taken);
+    await rm(planted);
+    await rm(target);
+  }
+});
+
+test('--qr refuses a link planted after the check, and the upload is cancelled', {
+  skip: process.platform === 'win32' ? 'symbolic links need privileges on Windows' : false,
+}, async () => {
+  const target = join(work, 'victim2.txt');
+  await writeFile(target, 'keep me');
+  const late = join(work, 'late.png');
+  // Plant the link while the body uploads: after the early check, before the PNG is written.
+  mf.control.onChunk = () => {
+    mf.control.onChunk = null;
+    symlinkSync(target, late);
+  };
+  try {
+    const out = await run([file, '--folder', FOLDER, '--to', 'bob', '--qr', late]);
+    assert.equal(out.code, 1);
+    assert.match(out.stderr, /already exists/);
+    assert.equal(await readFile(target, 'utf8'), 'keep me');
+    const [session] = mf.sessions.values();
+    assert.equal(session.state, 'failed', 'the request whose code was never shown is cancelled');
+    assert.doesNotMatch(out.stdout, /quotient:\/\/seal/);
+  } finally {
+    await rm(late, { force: true });
+    await rm(target);
+  }
 });
 
 test('the PNG is written only when asked', async () => {
