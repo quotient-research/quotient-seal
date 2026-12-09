@@ -71,6 +71,11 @@ test('the body is age v1 for every recipient, hashed as written, with the size t
     assert.equal(result.plainSize, plain.length);
     assert.equal(bytes.length, ciphertextSize(result.headerLength, plain.length));
     const header = bytes.subarray(0, result.headerLength).toString('utf8');
+    assert.equal(
+      result.headerSha256,
+      createHash('sha256').update(bytes.subarray(0, result.headerLength)).digest('hex'),
+    );
+    assert.ok(header.endsWith('\n') && /\n--- [A-Za-z0-9+/]{43}\n$/.test(header), 'the header ends with the MAC line');
     assert.equal((header.match(/^-> X25519 /gm) ?? []).length, 3);
     // seal.js refuses an over-limit file before encrypting by this formula: version line, 98 bytes a person, MAC line.
     assert.equal(result.headerLength, 22 + 98 * 3 + 48);

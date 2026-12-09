@@ -104,7 +104,7 @@ export function typeFor(fileName, explicit) {
  * @typedef {{ did: string, x25519: string, index: number }} RequestRecipient
  * @typedef {{
  *   serverId: string, folderId: string, fileId: string, sender: string, recipients: RequestRecipient[],
- *   name: string, type: string, size: number, bodySha256: string, createdAt: number
+ *   name: string, type: string, size: number, bodySha256: string, headerSha256: string, createdAt: number
  * }} SealRequestFields
  */
 
@@ -137,6 +137,7 @@ export function buildSealRequest(f) {
   if (typeof f.type !== 'string' || f.type.length > 100 || !MIME.test(f.type)) fail('bad type');
   if (!Number.isSafeInteger(f.size) || f.size < 0 || f.size > MAX_PLAIN_SIZE) fail('bad size');
   if (!HEX64.test(f.bodySha256)) fail('bad body hash');
+  if (!HEX64.test(f.headerSha256)) fail('bad header hash');
   if (!Number.isSafeInteger(f.createdAt) || f.createdAt < 0) fail('bad time');
 
   const request = {
@@ -151,6 +152,7 @@ export function buildSealRequest(f) {
     type: f.type,
     size: f.size,
     bodySha256: f.bodySha256.toLowerCase(),
+    headerSha256: f.headerSha256.toLowerCase(),
     createdAt: f.createdAt,
   };
   return new TextEncoder().encode(JSON.stringify(request));

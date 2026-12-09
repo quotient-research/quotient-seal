@@ -73,7 +73,7 @@ function headerLengthOf(prefix) {
 /**
  * Encrypts `source` to `recipients` (lowercase X25519 hex) into `dest`, a new file.
  * @param {{ source: string, dest: string, expectedSize: number, recipients: string[], signal?: AbortSignal }} options
- * @returns {Promise<{ size: number, sha256: string, plainSize: number, headerLength: number }>}
+ * @returns {Promise<{ size: number, sha256: string, plainSize: number, headerLength: number, headerSha256: string }>}
  */
 export async function encryptBody({ source, dest, expectedSize, recipients, signal }) {
   const encrypter = new Encrypter();
@@ -119,7 +119,10 @@ export async function encryptBody({ source, dest, expectedSize, recipients, sign
     if (headerLength < 0 || size !== ciphertextSize(headerLength, plainSize)) {
       throw new Error('The encrypted file came out the wrong size. Nothing was uploaded.');
     }
-    return { size, sha256: hash.digest('hex'), plainSize, headerLength };
+    // The header's own hash goes into the seal request, so the code the Owner scans covers the header the Phone
+    // unwraps the file key from (CONTRACT §1, §4.2 step 8).
+    const headerSha256 = createHash('sha256').update(prefix.subarray(0, headerLength)).digest('hex');
+    return { size, sha256: hash.digest('hex'), plainSize, headerLength, headerSha256 };
   } finally {
     await output.close();
     await input.close();

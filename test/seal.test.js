@@ -147,6 +147,7 @@ async function phoneChecks(s, h) {
     'type',
     'size',
     'bodySha256',
+    'headerSha256',
     'createdAt',
   ]);
   assert.equal(request.v, 1);
@@ -163,6 +164,11 @@ async function phoneChecks(s, h) {
   assert.equal(createHash('sha256').update(body).digest('hex'), s.bodySha256);
   const headerLength = body.indexOf('\n', body.indexOf('\n--- ') + 1) + 1;
   const header = body.subarray(0, headerLength).toString('utf8');
+  assert.equal(
+    createHash('sha256').update(body.subarray(0, headerLength)).digest('hex'),
+    request.headerSha256,
+    'step 8: the header is the one the request names',
+  );
   assert.equal((header.match(/^-> /gm) ?? []).length, request.recipients.length, 'step 8: one stanza per person');
   assert.equal((header.match(/^-> X25519 /gm) ?? []).length, request.recipients.length);
   assert.equal(s.fileSize, ciphertextSize(headerLength, request.size), 'step 8: the sizes agree');

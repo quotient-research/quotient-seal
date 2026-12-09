@@ -23,7 +23,7 @@ Sealed. It's in Family. File id 6f1c….
 
 A sealed file is end-to-end encrypted: only the people it is for can open it, on their phones. Sealing has two halves, and this tool does the first:
 
-1. **This computer** reads who in the Qfolder can receive sealed files, checks each person's signed Encryption key itself, encrypts the file for them **and for the Owner** (age v1), and writes a small **seal request** (the file's name, type, size, the people and the encrypted file's hash), encrypted to the Owner alone. It uploads both to the Owner's Mainframe with an access key, then shows a QR code.
+1. **This computer** reads who in the Qfolder can receive sealed files, checks each person's signed Encryption key itself, encrypts the file for them **and for the Owner** (age v1), and writes a small **seal request** (the file's name, type, size, the people, and the hashes of the encrypted file and of its header), encrypted to the Owner alone. It uploads both to the Owner's Mainframe with an access key, then shows a QR code.
 2. **The Owner's phone** scans the code, checks the request against the code and against what the Mainframe holds, shows the file name, size and people, and on **Seal** signs and approves it. Only the phone holds the Owner's Quotient ID, so nothing is sealed without it.
 
 The file never passes through the phone, and the recovery phrase never leaves it. Once sealed it is an ordinary sealed file: the people it is for open it in the Terminal app as usual.

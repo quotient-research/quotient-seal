@@ -131,6 +131,7 @@ export async function seal(o) {
         type,
         size: body.plainSize,
         bodySha256: body.sha256,
+        headerSha256: body.headerSha256,
         createdAt: Math.floor(Date.now() / 1000),
       }),
       owner.x25519,

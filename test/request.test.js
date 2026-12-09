@@ -77,6 +77,7 @@ function sampleFields() {
       type: 'application/pdf',
       size: 12345,
       bodySha256: 'AB'.repeat(32),
+      headerSha256: 'CD'.repeat(32),
       createdAt: 1765300000,
     },
   };
@@ -98,6 +99,7 @@ test('the seal request is UTF-8 JSON with exactly the contract keys, in order, l
     'type',
     'size',
     'bodySha256',
+    'headerSha256',
     'createdAt',
   ]);
   assert.deepEqual(parsed, {
@@ -115,6 +117,7 @@ test('the seal request is UTF-8 JSON with exactly the contract keys, in order, l
     type: 'application/pdf',
     size: 12345,
     bodySha256: 'ab'.repeat(32),
+    headerSha256: 'cd'.repeat(32),
     createdAt: 1765300000,
   });
   assert.deepEqual(Object.keys(parsed.recipients[0]), ['did', 'x25519', 'index']);
@@ -143,6 +146,8 @@ test('the seal request refuses what the Phone would refuse', () => {
     { ...fields, name: 'a/b' },
     { ...fields, type: 'text' },
     { ...fields, bodySha256: 'ab' },
+    { ...fields, headerSha256: 'cd' },
+    /** @type {any} */ ({ ...fields, headerSha256: undefined }),
     { ...fields, fileId: 'not-a-guid' },
   ];
   for (const b of bad) assert.throws(() => buildSealRequest(b));
