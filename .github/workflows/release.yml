@@ -1,8 +1,10 @@
 name: Release
 
 # Publishes to npm when a version tag (v*) is pushed, with npm trusted publishing: no npm token exists anywhere.
-# npm only accepts it once the package's trusted publisher is set to this repository and this workflow file
-# (an Owner step; see "Releases" in the README). Until then this job fails at the publish step.
+# npm only accepts it once the package's trusted publisher is set to this repository, this workflow file and the
+# `npm` environment (an Owner step; see "Releases" in the README). Until then this job fails at the publish step.
+# Three gates stand before a publish: the `npm` environment's required reviewer, the `v*` tag ruleset, and the
+# check below that the tagged commit is already on main (reviewed and merged), not any commit someone tagged.
 
 on:
   push:
@@ -22,6 +24,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Fetches the whole history of every branch (main included, as origin/main), so the next step can check
+          # the tag against main. Done here because the step's own git has no credentials for a private repository.
+          fetch-depth: 0
+      - name: The tagged commit is on main
+        run: |
+          git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null || { echo "::error::Couldn't fetch main."; exit 1; }
+          commit="$(git rev-parse --verify "HEAD^{commit}")"
+          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+            echo "::error::Tag $GITHUB_REF_NAME points at $commit, which isn't on main. Only a merged commit can be released."
+            exit 1
+          fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'

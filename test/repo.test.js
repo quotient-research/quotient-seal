@@ -92,3 +92,19 @@ test('the lockfile ships with the package as npm-shrinkwrap.json, so installs ge
     assert.match(String(e.integrity), /^sha512-/, path);
   }
 });
+
+test('a release publishes only a commit on main, through the npm environment, with no install scripts', () => {
+  const release = readFileSync(join(root, '.github', 'workflows', 'release.yml'), 'utf8');
+  assert.match(release, /^on:\n {2}push:\n {4}tags: \['v\*'\]\n/m);
+  assert.match(release, /^ {4}environment: npm$/m);
+  assert.match(release, /fetch-depth: 0/);
+  assert.match(release, /git merge-base --is-ancestor "\$commit" refs\/remotes\/origin\/main/);
+  // The ancestry check runs before anything is installed or published.
+  assert.ok(release.indexOf('merge-base --is-ancestor') < release.indexOf('npm ci'));
+  assert.match(release, /npm publish --provenance --access public --ignore-scripts/);
+  assert.doesNotMatch(release, /NODE_AUTH_TOKEN|NPM_TOKEN/);
+  for (const file of readdirSync(join(root, '.github', 'workflows'))) {
+    const text = readFileSync(join(root, '.github', 'workflows', file), 'utf8');
+    for (const [, ref] of text.matchAll(/uses: [^@\s]+@(\S+)/g)) assert.match(ref, /^[0-9a-f]{40}$/, file);
+  }
+});

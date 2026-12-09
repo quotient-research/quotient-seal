@@ -143,7 +143,13 @@ quotient-seal remembers each person's Encryption key per Mainframe in `~/.config
 
 Releases come only from CI. Pushing a tag `v<version>` (matching `package.json`) runs [`release.yml`](.github/workflows/release.yml), which tests and then runs `npm publish --provenance` with **npm trusted publishing**: GitHub's OIDC token proves which repository and workflow built the package, npm records that provenance, and no npm token exists anywhere.
 
-It can't publish until the Owner sets up the npm side: reserve the `quotient-seal` package and add a trusted publisher for repository `quotient-research/quotient-seal`, workflow `release.yml`, environment `npm`. Until then the release job stops at the publish step. The first release also waits for the security review (ADR 0012).
+A tag alone can't publish. Three gates stand in the way:
+
+1. **The tagged commit must be on `main`.** The job fetches `main` and stops unless the tag's commit is already on it, so only reviewed and merged code can be released, not any commit someone tags.
+2. **The `npm` environment needs a reviewer.** The job runs in the GitHub environment `npm`. The Owner sets it up in the repository's settings (Environments → `npm`): a required reviewer (someone other than whoever pushed the tag), and deployments limited to tags matching `v*`.
+3. **Only maintainers can push a `v*` tag.** A tag ruleset (Settings → Rules → Rulesets) targets `v*` tags and restricts creating, updating and deleting them to the release maintainers, so a tag can't be moved to another commit after review.
+
+npm's side is also the Owner's to set up: reserve the `quotient-seal` package and add a trusted publisher for repository `quotient-research/quotient-seal`, workflow `release.yml`, environment `npm`. Until then the release job stops at the publish step.
 
 ## Development
 
