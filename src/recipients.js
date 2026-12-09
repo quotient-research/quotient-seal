@@ -152,7 +152,7 @@ function checkOwner({ listed, serverId, origin, pins, configuredOwner, acceptOwn
   const what =
     before.serverId !== serverId
       ? `${origin} now answers as another Mainframe (serverId ${serverId}; it was ${before.serverId}), with ${label(listed)} as its Owner`
-      : `the Mainframe now lists ${label(listed)} as its Owner; it was ${before.owner}`;
+      : `The Mainframe now lists ${label(listed)} as its Owner; it was ${before.owner}`;
   throw new Error(
     `${what}. That can be a real change (the Mainframe was set up again, or has a new Owner) or someone answering in ` +
       `its place. ${CHECK_OWNER} Then run again with --accept-owner-change ${listed.did || '<0x…>'}.`,
