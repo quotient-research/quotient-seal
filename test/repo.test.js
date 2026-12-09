@@ -3,14 +3,14 @@
 // Rules for the repository itself: what an auditor relies on stays true.
 
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'));
+const lock = JSON.parse(readFileSync(join(root, 'npm-shrinkwrap.json'), 'utf8'));
 
 /** @param {string} dir @returns {string[]} */
 function jsFiles(dir) {
@@ -70,7 +70,25 @@ test('the package is the source: licence, bin, files allowlist, engines', () => 
   assert.equal(pkg.name, 'quotient-seal');
   assert.equal(pkg.license, 'AGPL-3.0-only');
   assert.deepEqual(pkg.bin, { 'quotient-seal': 'src/cli.js' });
-  assert.deepEqual(pkg.files, ['src/', 'skills/', 'README.md', 'SECURITY.md', 'LICENSE']);
+  assert.deepEqual(pkg.files, ['src/', 'skills/', 'npm-shrinkwrap.json', 'README.md', 'SECURITY.md', 'LICENSE']);
   assert.equal(pkg.engines.node, '>=22');
   assert.equal(pkg.type, 'module');
+});
+
+test('the lockfile ships with the package as npm-shrinkwrap.json, so installs get exactly what CI tested', () => {
+  // npm ignores a package-lock.json inside an installed package but honours npm-shrinkwrap.json, so `npx
+  // quotient-seal` gets the locked versions of age-encryption's own dependencies too, not the newest in range.
+  assert.ok(existsSync(join(root, 'npm-shrinkwrap.json')), 'npm-shrinkwrap.json exists');
+  assert.ok(!existsSync(join(root, 'package-lock.json')), 'there is no package-lock.json beside it');
+  assert.equal(lock.name, pkg.name);
+  assert.equal(lock.version, pkg.version);
+  const top = lock.packages[''];
+  assert.deepEqual(top.dependencies, pkg.dependencies);
+  assert.deepEqual(top.devDependencies, pkg.devDependencies);
+  for (const [path, entry] of Object.entries(lock.packages)) {
+    if (path === '') continue;
+    const e = /** @type {any} */ (entry);
+    assert.match(String(e.resolved), /^https:\/\/registry\.npmjs\.org\//, path);
+    assert.match(String(e.integrity), /^sha512-/, path);
+  }
 });

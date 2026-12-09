@@ -25,6 +25,7 @@
   "files": [
     "src/",
     "skills/",
+    "npm-shrinkwrap.json",
     "README.md",
     "SECURITY.md",
     "LICENSE"

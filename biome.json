@@ -1,7 +1,7 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.8/schema.json",
   "files": {
-    "includes": ["**/*.js", "**/*.json", "!**/node_modules", "!package-lock.json"]
+    "includes": ["**/*.js", "**/*.json", "!**/node_modules", "!npm-shrinkwrap.json"]
   },
   "formatter": {
     "enabled": true,

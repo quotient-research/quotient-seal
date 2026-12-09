@@ -34,7 +34,14 @@ The design is ecosystem ADR 0012 ("Seal requests"); the wire format is pinned th
 
 Node.js 22 or later.
 
-Once published: `npx quotient-seal …`, or `npm install -g quotient-seal`.
+Once published, always name the exact version, so you (or your agent) run the release you checked and not whatever is newest on npm that day:
+
+```sh
+npx quotient-seal@<version> …               # such as npx quotient-seal@0.1.0 folders
+npm install -g quotient-seal@<version>      # or install it once
+```
+
+The package ships its lockfile (`npm-shrinkwrap.json`), so npm installs exactly the dependency versions the release was tested with, down to the dependencies of dependencies. Add `--ignore-scripts` to `npm install` if you like; no package in the lockfile has an install script.
 
 Until then, from source:
 
@@ -120,7 +127,7 @@ quotient-seal remembers each person's Encryption key per Mainframe in `~/.config
 
 - **Small and readable.** Plain JavaScript modules with JSDoc types, checked by TypeScript (`tsc --checkJs`). There is no build step: what npm serves is exactly the source in `src/`.
 - **No cryptography of our own.** Encryption is the published age format, by age's own JavaScript library. Hashing and signature recovery are the audited noble libraries. The tests decrypt the tool's output with the `age` command-line tool.
-- **Four runtime dependencies, pinned to exact versions** in `package.json` and locked in `package-lock.json`. None runs an install script (a test checks every locked package):
+- **Four runtime dependencies, pinned to exact versions** in `package.json` and locked, with their own dependencies, in `npm-shrinkwrap.json`. The lockfile is published with the package (a `package-lock.json` would be ignored on install), so what people install is what CI tested. None runs an install script (a test checks every locked package):
 
   | Package | Why | Licence |
   |---|---|---|
