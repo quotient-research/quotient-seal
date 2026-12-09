@@ -70,7 +70,7 @@ node src/cli.js --help        # or: npm link, then quotient-seal --help
    chmod 600 ~/.config/quotient-seal/config.json
    ```
 
-   The environment wins over the file, value by value. The tool refuses a config file that anyone else on the computer can read or change, and says how to fix it (on Linux and macOS; Windows has no such modes, so there the folder's permissions protect it). The key is **never** taken from the command line, where other people on the computer could see it.
+   The address and the key always come from the same place: both from the environment (then the file isn't read), or both from the file. The tool refuses a mix, such as `QUOTIENT_MAINFRAME` set with the key left in the file, so the key is only ever sent to the address it was set up with. The tool refuses a config file that anyone else on the computer can read or change, and says how to fix it (on Linux and macOS; Windows has no such modes, so there the folder's permissions protect it). The key is **never** taken from the command line, where other people on the computer could see it.
 
 ## Use
 

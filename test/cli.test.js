@@ -154,6 +154,19 @@ test('a config file others can read is refused, with the fix', { skip: process.p
   assert.match(ok.result.stdout, /Family/);
 });
 
+test('the key in the config file is never sent to an address from the environment', async () => {
+  const dir = join(home, '.config', 'quotient-seal');
+  await mkdir(dir, { recursive: true });
+  const config = join(dir, 'config.json');
+  await writeFile(config, JSON.stringify({ mainframe: 'http://127.0.0.1:9', accessKey: KEY }), { mode: 0o600 });
+  await chmod(config, 0o600);
+  const run = start(['folders'], { QUOTIENT_MAINFRAME: mf.origin });
+  await run.done;
+  assert.equal(run.result.code, 1);
+  assert.match(run.result.stderr, /QUOTIENT_MAINFRAME is set but QUOTIENT_ACCESS_KEY isn't/);
+  assert.equal(mf.log.length, 0, 'nothing reached the address from the environment');
+});
+
 test('--help works without any setup', async () => {
   const run = start(['--help'], {});
   await run.done;

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @ts-check
-// Where the Mainframe is and the access key for it: from QUOTIENT_MAINFRAME and QUOTIENT_ACCESS_KEY, or from
-// ~/.config/quotient-seal/config.json. Never from the command line, where other people on the computer could see it.
+// Where the Mainframe is and the access key for it: both from QUOTIENT_MAINFRAME and QUOTIENT_ACCESS_KEY, or both from
+// ~/.config/quotient-seal/config.json, never one from each (so the key in the file can't be sent to an address someone
+// put in the environment). Never from the command line, where other people on the computer could see it.
 
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
@@ -104,17 +105,8 @@ async function readConfigFile(file, platform) {
  */
 export async function loadConfig({ env, home, platform = process.platform }) {
   const file = join(configDir(home), 'config.json');
-  let mainframe = env.QUOTIENT_MAINFRAME || undefined;
-  let accessKey = env.QUOTIENT_ACCESS_KEY || undefined;
-  if (!mainframe || !accessKey) {
-    const fromFile = await readConfigFile(file, platform);
-    if (fromFile) {
-      if (!mainframe && typeof fromFile.mainframe === 'string') mainframe = fromFile.mainframe;
-      if (!accessKey && typeof fromFile.accessKey === 'string') accessKey = fromFile.accessKey;
-    }
-  }
-  if (!mainframe || !accessKey) {
-    throw new ConfigError(
+  const setup = () =>
+    new ConfigError(
       [
         'Tell quotient-seal which Mainframe to use and give it an access key:',
         '  export QUOTIENT_MAINFRAME=http://192.168.1.20',
@@ -122,6 +114,36 @@ export async function loadConfig({ env, home, platform = process.platform }) {
         `or write ${file} (mode 0600) as { "mainframe": "http://…", "accessKey": "qat_…" }.`,
       ].join('\n'),
     );
+  const envMainframe = env.QUOTIENT_MAINFRAME || undefined;
+  const envAccessKey = env.QUOTIENT_ACCESS_KEY || undefined;
+  /** @type {string | undefined} */
+  let mainframe;
+  /** @type {string | undefined} */
+  let accessKey;
+  if (envMainframe || envAccessKey) {
+    // From the environment: both values, and the config file isn't read at all.
+    if (!envMainframe || !envAccessKey) {
+      const [set, unset] = envMainframe
+        ? ['QUOTIENT_MAINFRAME', 'QUOTIENT_ACCESS_KEY']
+        : ['QUOTIENT_ACCESS_KEY', 'QUOTIENT_MAINFRAME'];
+      throw new ConfigError(
+        `${set} is set but ${unset} isn't. The Mainframe's address and its access key must come from the same place, ` +
+          `both from the environment or both from ${file}, so a key is only ever sent to the address it was set up ` +
+          `with. Set ${unset} too, or unset ${set} to use the config file.`,
+      );
+    }
+    mainframe = envMainframe;
+    accessKey = envAccessKey;
+  } else {
+    const fromFile = await readConfigFile(file, platform);
+    if (!fromFile) throw setup();
+    mainframe = typeof fromFile.mainframe === 'string' && fromFile.mainframe ? fromFile.mainframe : undefined;
+    accessKey = typeof fromFile.accessKey === 'string' && fromFile.accessKey ? fromFile.accessKey : undefined;
+    if (!mainframe || !accessKey) {
+      throw new ConfigError(
+        `${file} needs both "mainframe" and "accessKey": the address and the key come from the same place.`,
+      );
+    }
   }
   if (!ACCESS_KEY.test(accessKey)) {
     throw new ConfigError(

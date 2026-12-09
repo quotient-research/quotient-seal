@@ -76,11 +76,41 @@ test('the config file is read when it is private to its owner', async () => {
   assert.deepEqual(await loadConfig({ env: {}, home }), { origin: 'http://192.168.5.220', accessKey: KEY });
   await chmod(file, 0o400);
   assert.deepEqual(await loadConfig({ env: {}, home }), { origin: 'http://192.168.5.220', accessKey: KEY });
-  // The environment wins over the file, value by value.
-  assert.deepEqual(await loadConfig({ env: { QUOTIENT_MAINFRAME: 'https://other.example' }, home }), {
-    origin: 'https://other.example',
-    accessKey: KEY,
-  });
+  // Both values in the environment win over the file, which then isn't read.
+  const OTHER = 'qat_otherkey_abcdefghijklmnopqrstuvwxyz012345';
+  assert.deepEqual(
+    await loadConfig({ env: { QUOTIENT_MAINFRAME: 'https://other.example', QUOTIENT_ACCESS_KEY: OTHER }, home }),
+    { origin: 'https://other.example', accessKey: OTHER },
+  );
+});
+
+test('an address from the environment never gets the key from the file, nor the other way round', async () => {
+  // The config file from the test above holds a key. An agent allowed to run the tool but not to read that file
+  // could otherwise be talked into QUOTIENT_MAINFRAME=http://elsewhere and send the key there.
+  for (const [env, set, unset] of /** @type {const} */ ([
+    [{ QUOTIENT_MAINFRAME: 'http://elsewhere.example' }, 'QUOTIENT_MAINFRAME', 'QUOTIENT_ACCESS_KEY'],
+    [{ QUOTIENT_ACCESS_KEY: KEY }, 'QUOTIENT_ACCESS_KEY', 'QUOTIENT_MAINFRAME'],
+  ])) {
+    await assert.rejects(loadConfig({ env, home }), (err) => {
+      assert.ok(err instanceof ConfigError);
+      assert.match(err.message, new RegExp(`${set} is set but ${unset} isn't`));
+      assert.match(err.message, /same place/);
+      assert.ok(!err.message.includes(KEY));
+      return true;
+    });
+  }
+});
+
+test('a config file with only one of the two is refused', async () => {
+  const other = await mkdtemp(join(tmpdir(), 'qs-config-half-'));
+  try {
+    const dir = join(other, '.config', 'quotient-seal');
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'config.json'), JSON.stringify({ accessKey: KEY }), { mode: 0o600 });
+    await assert.rejects(loadConfig({ env: {}, home: other }), /needs both "mainframe" and "accessKey"/);
+  } finally {
+    await rm(other, { recursive: true, force: true });
+  }
 });
 
 test('a config file others can read is refused, and the message says how to fix it', {
