@@ -20,7 +20,7 @@ A sealed file can only be opened by the people it is for. You run `quotient-seal
 
 The tool remembers the Mainframe's Owner and each person's Quotient ID in `~/.config/quotient-seal/`. The first time it meets them, it takes the Mainframe's word. If that directory doesn't survive between your runs (a fresh container, a sandbox, a CI job), every run is a first time. Then:
 
-- Make sure the Owner is anchored: `QUOTIENT_OWNER=0x…` beside `QUOTIENT_MAINFRAME` and `QUOTIENT_ACCESS_KEY` (or `"owner"` in the config file). If it isn't, ask the person for the Owner's Quotient ID, from the Terminal app on the Owner's phone.
+- Make sure the Owner is anchored: `QUOTIENT_OWNER=0x…` beside `QUOTIENT_MAINFRAME` and `QUOTIENT_ACCESS_KEY` (or `"owner"` in the config file). If it isn't, ask the person for the Owner's full Quotient ID. The Terminal app shows it shortened (a Qfolder's Guests and permissions, on the Owner's entry, which shows the first and last characters (such as 0x71C7…976F)), so a person usually gets the full value from an earlier first-contact message they checked.
 - Name people with `--to 0x…`, using Quotient IDs the person gave you, not ones you read from `quotient-seal people` (that list comes from the Mainframe).
 
 ## Steps
@@ -39,7 +39,7 @@ The tool remembers the Mainframe's Owner and each person's Quotient ID in `~/.co
    quotient-seal "<file>" --folder "<Qfolder>" --to "<name or 0x…>" [--to …] --json --qr "$qrdir/code.png"
    ```
 
-   It may first print `{"event":"first-contact","serverId":…,"owner":…}`: the first time this computer reaches this Mainframe, the tool took its word for who the Owner is. **Tell the person**, with the Owner's Quotient ID (`owner`), and ask them to check it against the Owner's Quotient ID in the Terminal app. It may also print `{"event":"first-contact-people","people":[…]}`: the people sealed for here for the first time, with their Quotient IDs. Tell the person those too.
+   It may first print `{"event":"first-contact","serverId":…,"owner":…}`: the first time this computer reaches this Mainframe, the tool took its word for who the Owner is. **Tell the person**, with the Owner's Quotient ID (`owner`), and ask them to check that it starts and ends like the Owner's Quotient ID in the Terminal app (a Qfolder's Guests and permissions, on the Owner's entry, which shows the first and last characters (such as 0x71C7…976F)). It may also print `{"event":"first-contact-people","people":[…]}`: the people sealed for here for the first time, with their Quotient IDs. Tell the person those too.
 
    Then `{"event":"waiting","uploadId":…,"link":…,"qrPng":…}`. Leave the command running.
 

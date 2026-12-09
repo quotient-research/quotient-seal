@@ -249,8 +249,8 @@ function announceFirstContact(o, serverId, owner) {
       : [
           `First contact with the Mainframe at ${o.origin}: it answers as serverId ${serverId} and lists ${who} as its Owner.`,
           'quotient-seal takes that on trust this once, and from now on refuses another Mainframe or Owner at this address.',
-          'To be sure, compare that Quotient ID with the Owner’s Quotient ID in the Terminal app on their phone, or set',
-          'QUOTIENT_OWNER (or "owner" in the config file) to it, so even a first contact is checked.',
+          'To be sure, compare it with the Owner’s Quotient ID in the Terminal app: a Qfolder’s Guests and permissions, on the Owner’s entry, which shows the first and last characters (such as 0x71C7…976F).',
+          'Once it matches, set QUOTIENT_OWNER (or "owner" in the config file) to it, so even a first contact is checked.',
         ].join('\n'),
   );
 }

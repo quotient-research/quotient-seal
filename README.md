@@ -72,7 +72,7 @@ node src/cli.js --help        # or: npm link, then quotient-seal --help
 
    The address and the key always come from the same place: both from the environment (then the file isn't read), or both from the file. The tool refuses a mix, such as `QUOTIENT_MAINFRAME` set with the key left in the file, so the key is only ever sent to the address it was set up with. The tool refuses a config file that anyone else on the computer can read or change, and says how to fix it (on Linux and macOS; Windows has no such modes, so there the folder's permissions protect it). The key is **never** taken from the command line, where other people on the computer could see it.
 
-3. **Anchor the Owner (recommended).** Tell quotient-seal the Owner's Quotient ID (`0x…`), which the Owner can read in the Terminal app on their phone. It then refuses, from the very first run, a Mainframe that names anyone else as its Owner:
+3. **Anchor the Owner (recommended).** Tell quotient-seal the Owner's Quotient ID (`0x…`). The Terminal app shows it shortened, in a Qfolder's Guests and permissions, on the Owner's entry, which shows the first and last characters (such as 0x71C7…976F); the full value is in the tool's first-contact message. Run the tool once on a network you trust, check that the value it prints starts and ends like the one in the app, and set it. From then on the tool refuses a Mainframe that names anyone else as its Owner, even on a first contact:
 
    ```sh
    export QUOTIENT_OWNER=0x…                         # with the environment

@@ -25,7 +25,7 @@ const USER_ID = /^[0-9A-Za-z-]{1,64}$/;
 
 /** How to check an Owner's Quotient ID, for the messages below. */
 const CHECK_OWNER =
-  'Compare it with the Owner’s Quotient ID (0x…) in the Terminal app on their phone before you accept it.';
+  'Before you accept it, compare it with the Owner’s Quotient ID in the Terminal app: a Qfolder’s Guests and permissions, on the Owner’s entry, which shows the first and last characters (such as 0x71C7…976F).';
 
 /** @param {unknown} reason */
 function ineligibleReason(reason) {
@@ -135,8 +135,8 @@ function checkOwner({ listed, serverId, origin, pins, configuredOwner, acceptOwn
     throw new Error(
       `The Mainframe lists ${label(listed)} as the Owner, but the Owner you configured (QUOTIENT_OWNER or "owner" in ` +
         `the config file) is ${configuredOwner}. quotient-seal won’t seal: a Mainframe, or someone answering for it, ` +
-        'can claim any Owner. If the Owner really changed, check the new Quotient ID in the Terminal app on their ' +
-        'phone and change the configured Owner.',
+        'can claim any Owner. If the Owner really changed, check the new Quotient ID in the Terminal app (a Qfolder’s Guests and permissions, on the Owner’s entry, which shows the first and last characters (such as 0x71C7…976F)) ' +
+        'and change the configured Owner.',
     );
   }
   // What this address answered before, or else what any other address for the same Mainframe did.
