@@ -72,6 +72,8 @@ test('the body is age v1 for every recipient, hashed as written, with the size t
     assert.equal(bytes.length, ciphertextSize(result.headerLength, plain.length));
     const header = bytes.subarray(0, result.headerLength).toString('utf8');
     assert.equal((header.match(/^-> X25519 /gm) ?? []).length, 3);
+    // seal.js refuses an over-limit file before encrypting by this formula: version line, 98 bytes a person, MAC line.
+    assert.equal(result.headerLength, 22 + 98 * 3 + 48);
     if (process.platform !== 'win32') assert.equal((await stat(dest)).mode & 0o777, 0o600);
     for (const p of people) {
       const d = new Decrypter();

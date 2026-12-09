@@ -66,13 +66,15 @@ const TYPES = /** @type {Record<string, string>} */ ({
 });
 
 /**
- * The name the Phone will show: `/`, `\` and control characters (U+0000–U+001F, U+007F) become `_`, cut to 255
- * UTF-16 code units without splitting a surrogate pair (the Phone's rule in lib/sealed/send.ts).
+ * The name the Phone will show: `/`, `\`, C0 and C1 control characters (U+0000–U+001F, U+007F–U+009F) and the
+ * Unicode bidirectional controls (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069) become `_`, cut to 255 UTF-16
+ * code units without splitting a surrogate pair. A bidirectional control could make "invoice\u202Efdp.exe" read as a
+ * PDF on the approval screen; the Phone refuses a request whose name holds one.
  * @param {string} name
  */
 export function cleanFileName(name) {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: the Phone’s name rule replaces control characters
-  const replaced = name.replace(/[\\/\u0000-\u001f\u007f]/g, '_');
+  const replaced = name.replace(/[\\/\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '_');
   let out = '';
   for (const ch of replaced) {
     if (out.length + ch.length > 255) break;

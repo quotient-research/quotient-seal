@@ -29,6 +29,7 @@ function hint(status) {
   if (status === 403) return 'The access key can’t do this. It needs "View and add" for this Qfolder.';
   if (status === 404) return 'The Mainframe doesn’t have it.';
   if (status === 413) return 'The Mainframe says it is too large.';
+  if (status === 402) return 'The Mainframe’s licence doesn’t allow more files. Check it in the Terminal app.';
   if (status >= 500) return 'The Mainframe had a problem. Try again in a moment.';
   return '';
 }

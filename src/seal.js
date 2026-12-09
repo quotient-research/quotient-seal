@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { open, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { encryptBody, makeTempDir } from './body.js';
+import { ciphertextSize, encryptBody, makeTempDir } from './body.js';
 import { HttpError } from './http.js';
 import { sealLink } from './link.js';
 import { GUID, requestStatus, resolveFolder, sealedRecipients, serverInfo } from './mainframe.js';
@@ -91,6 +91,11 @@ export async function seal(o) {
     pins,
     acceptKeyChanges: o.acceptKeyChanges,
   });
+  // An age header is the version line, one 98-byte X25519 stanza per person and the MAC line, so the encrypted size is
+  // known before encrypting: refuse a file that would end up over the Mainframe's limit now, not after 4 GB of work.
+  if (ciphertextSize(22 + 98 * recipients.length + 48, info.size) > MAX_BODY_SIZE) {
+    throw new Error('Encrypted, this file would be over the Mainframe’s 4 GB limit.');
+  }
   const others = recipients.slice(1);
   out.note(`Sealing ${name} (${size(info.size)}, ${type}) in ${folder.name || folder.id}`);
   out.note(`for ${others.map((r) => r.username || r.did).join(', ')} and the Owner (${owner.username || owner.did}).`);

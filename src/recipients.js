@@ -109,7 +109,7 @@ export function chooseRecipients({ candidates, to, serverId, pins, acceptKeyChan
   for (const wanted of to) {
     const matches = isDid(wanted)
       ? list.filter((x) => x.e.did === wanted.toLowerCase())
-      : list.filter((x) => x.raw?.username === wanted);
+      : list.filter((x) => x.raw?.username === wanted || x.e.username === clean(wanted));
     const shown = clean(wanted);
     if (matches.length === 0) {
       throw new Error(

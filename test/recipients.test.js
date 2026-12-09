@@ -254,3 +254,19 @@ function resign(person, publicKey, index) {
     signature: signRaw(person.walletKey, statementText(person.did, publicKey, index, signedAt)),
   };
 }
+
+test('--to matches the cleaned name `people` prints, as well as the name as the Mainframe sent it', () => {
+  const owner = makePerson();
+  const r1 = makePerson();
+  const candidates = [
+    candidate(owner, { userId: 'u-owner', username: 'owner', isOwner: true }),
+    candidate(r1, { userId: 'u-r1', username: 'R1\u001b[31m\u202e\nEvil' }),
+  ];
+  for (const to of ['R1Evil', 'R1\u001b[31m\u202e\nEvil']) {
+    const result = chooseRecipients({ candidates, to: [to], serverId: SERVER, pins: emptyPins() });
+    assert.deepEqual(
+      result.recipients.map((r) => r.did),
+      [owner.did, r1.did],
+    );
+  }
+});
