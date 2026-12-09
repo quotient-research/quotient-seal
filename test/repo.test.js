@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// @ts-check
+// Rules for the repository itself: what an auditor relies on stays true.
+
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'));
+
+/** @param {string} dir @returns {string[]} */
+function jsFiles(dir) {
+  return readdirSync(join(root, dir), { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? jsFiles(join(dir, e.name)) : e.name.endsWith('.js') ? [join(dir, e.name)] : [],
+  );
+}
+
+test('every source and test file carries the SPDX header and is type-checked', () => {
+  for (const file of [...jsFiles('src'), ...jsFiles('test')]) {
+    const lines = readFileSync(join(root, file), 'utf8').split('\n');
+    const start = lines[0].startsWith('#!') ? 1 : 0;
+    assert.equal(lines[start], '// SPDX-License-Identifier: AGPL-3.0-only', file);
+    assert.equal(lines[start + 1], '// @ts-check', file);
+  }
+});
+
+test('no source file hides characters a reviewer can’t see (control, zero-width or bidirectional)', () => {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: this test looks for control characters
+  const hidden = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\u061c\ufeff]/;
+  for (const file of [
+    ...jsFiles('src'),
+    ...jsFiles('test'),
+    'package.json',
+    'README.md',
+    'skills/quotient-seal/SKILL.md',
+  ]) {
+    assert.doesNotMatch(readFileSync(join(root, file), 'utf8'), hidden, file);
+  }
+});
+
+test('runtime dependencies are exactly the four, pinned to exact versions', () => {
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@noble/curves', '@noble/hashes', 'age-encryption', 'uqr']);
+  for (const [name, version] of Object.entries({ ...pkg.dependencies, ...pkg.devDependencies })) {
+    assert.match(String(version), /^\d+\.\d+\.\d+$/, name);
+  }
+});
+
+test('nothing runs at install time: no lifecycle scripts here or in any locked package', () => {
+  const lifecycle = [
+    'preinstall',
+    'install',
+    'postinstall',
+    'prepare',
+    'prepublish',
+    'prepublishOnly',
+    'prepack',
+    'postpack',
+  ];
+  for (const name of lifecycle) assert.equal(pkg.scripts?.[name], undefined, name);
+  for (const [path, entry] of Object.entries(lock.packages)) {
+    assert.notEqual(/** @type {any} */ (entry).hasInstallScript, true, path);
+  }
+});
+
+test('the package is the source: licence, bin, files allowlist, engines', () => {
+  assert.equal(pkg.name, 'quotient-seal');
+  assert.equal(pkg.license, 'AGPL-3.0-only');
+  assert.deepEqual(pkg.bin, { 'quotient-seal': 'src/cli.js' });
+  assert.deepEqual(pkg.files, ['src/', 'skills/', 'README.md', 'SECURITY.md', 'LICENSE']);
+  assert.equal(pkg.engines.node, '>=22');
+  assert.equal(pkg.type, 'module');
+});
