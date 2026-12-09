@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { ConfigError, configDir, loadConfig } from './config.js';
 import { createClient } from './http.js';
+import { isDid } from './keys.js';
 import { GUID, listFolders, requestStatus, resolveFolder, sealedRecipients, serverInfo } from './mainframe.js';
 import { createOutput } from './output.js';
 import { loadPins } from './pins.js';
@@ -20,7 +21,8 @@ The Owner approves it by scanning a code with the Terminal app on their phone.
 Usage:
   quotient-seal <file> --folder <name or id> --to <name or 0x…> [--to …]
                 [--type <mime>] [--qr <png path>] [--json] [--no-wait | --wait <minutes>]
-                [--accept-key-change <0x…>] [--follow-links]
+                [--accept-key-change <0x…>] [--accept-id-change <0x…>] [--accept-owner-change <0x…>]
+                [--follow-links]
   quotient-seal folders                      the Qfolders this access key covers
   quotient-seal people --folder <name or id> who can receive a sealed file there
   quotient-seal status <uploadId>            what became of a seal request
@@ -28,7 +30,9 @@ Usage:
 
 Setup: set QUOTIENT_MAINFRAME (such as http://192.168.1.20) and QUOTIENT_ACCESS_KEY, or write
 ~/.config/quotient-seal/config.json (mode 0600): { "mainframe": "http://…", "accessKey": "qat_…" }.
-The access key is never taken from the command line.
+Both come from the same place. The access key is never taken from the command line.
+Optionally anchor the Owner: QUOTIENT_OWNER=0x… (with the environment) or "owner": "0x…" (in the file).
+Without it, the first contact with an address is taken on trust and remembered.
 
 Exit codes: 0 sealed, 2 declined, 3 expired or failed, 4 stopped waiting (the request still waits), 1 any error.`;
 
@@ -41,6 +45,8 @@ const OPTIONS = /** @type {const} */ ({
   'no-wait': { type: 'boolean' },
   wait: { type: 'string' },
   'accept-key-change': { type: 'string', multiple: true },
+  'accept-id-change': { type: 'string', multiple: true },
+  'accept-owner-change': { type: 'string' },
   'follow-links': { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean' },
@@ -146,6 +152,12 @@ export async function main(argv, io) {
     if (!values.folder) throw new Error('Say which Qfolder with --folder.');
     if (!values.to?.length) throw new Error('Say who it is for with --to (a name or 0x… Quotient ID).');
     if (values['no-wait'] && values.wait !== undefined) throw new Error('Use --no-wait or --wait, not both.');
+    for (const flag of /** @type {const} */ (['accept-key-change', 'accept-id-change', 'accept-owner-change'])) {
+      const given = values[flag];
+      for (const did of Array.isArray(given) ? given : given === undefined ? [] : [given]) {
+        if (!isDid(did)) throw new Error(`--${flag} takes a Quotient ID: 0x followed by 40 hex digits.`);
+      }
+    }
     let waitMinutes;
     if (values.wait !== undefined) {
       waitMinutes = Number(values.wait);
@@ -157,6 +169,8 @@ export async function main(argv, io) {
       client,
       out,
       configDir: configDir(io.home),
+      origin: config.origin,
+      owner: config.owner,
       file: command,
       folder: values.folder,
       to: values.to,
@@ -165,6 +179,8 @@ export async function main(argv, io) {
       noWait: values['no-wait'] === true,
       waitMinutes,
       acceptKeyChanges: values['accept-key-change'] ?? [],
+      acceptIdChanges: values['accept-id-change'] ?? [],
+      acceptOwnerChange: values['accept-owner-change'],
       followLinks: values['follow-links'] === true,
       color: io.stdout.isTTY === true && !io.env.NO_COLOR,
       signal,

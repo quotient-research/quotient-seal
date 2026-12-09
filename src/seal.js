@@ -11,7 +11,7 @@ import { ciphertextSize, encryptBody, makeTempDir, openInput } from './body.js';
 import { HttpError } from './http.js';
 import { sealLink } from './link.js';
 import { GUID, requestStatus, resolveFolder, sealedRecipients, serverInfo } from './mainframe.js';
-import { loadPins, pinKeys, savePins } from './pins.js';
+import { loadPins, pinKeys, pinPeople, savePins, setAnchor } from './pins.js';
 import { encodePng } from './png.js';
 import { qrMatrix, renderTerminal } from './qr.js';
 import { chooseRecipients } from './recipients.js';
@@ -34,9 +34,10 @@ export const INSTRUCTIONS = [
 /**
  * @typedef {{
  *   client: import('./http.js').Client, out: import('./output.js').Output, configDir: string,
+ *   origin: string, owner?: string,
  *   file: string, folder: string, to: string[], type?: string, qrPath?: string, noWait: boolean,
- *   waitMinutes?: number, acceptKeyChanges: string[], followLinks?: boolean, color: boolean, signal?: AbortSignal,
- *   pollIntervalMs: number, retryDelayMs: number
+ *   waitMinutes?: number, acceptKeyChanges: string[], acceptIdChanges?: string[], acceptOwnerChange?: string,
+ *   followLinks?: boolean, color: boolean, signal?: AbortSignal, pollIntervalMs: number, retryDelayMs: number
  * }} SealOptions
  */
 
@@ -99,13 +100,22 @@ async function sealOpened(o, input) {
   const folder = await resolveFolder(client, o.folder, signal);
   const candidates = await sealedRecipients(client, folder.id, signal);
   const pins = await loadPins(o.configDir);
-  const { owner, recipients } = chooseRecipients({
+  const { owner, recipients, anchor, firstContact, ownerChangeAccepted, newPeople } = chooseRecipients({
     candidates,
     to: o.to,
     serverId,
     pins,
+    origin: o.origin,
+    configuredOwner: o.owner,
     acceptKeyChanges: o.acceptKeyChanges,
+    acceptIdChanges: o.acceptIdChanges,
+    acceptOwnerChange: o.acceptOwnerChange,
   });
+  // Which Mainframe and which Owner this address means is remembered at once, so every later run is held to it.
+  if (anchor) {
+    setAnchor(pins, o.origin, anchor);
+    await savePins(o.configDir, pins);
+  }
   // An age header is the version line, one 98-byte X25519 stanza per person and the MAC line, so the encrypted size is
   // known before encrypting: refuse a file that would end up over the Mainframe's limit now, not after 4 GB of work.
   if (ciphertextSize(22 + 98 * recipients.length + 48, info.size) > MAX_BODY_SIZE) {
@@ -114,9 +124,11 @@ async function sealOpened(o, input) {
   const others = recipients.slice(1);
   out.note(`Sealing ${name} (${size(info.size)}, ${type}) in ${folder.name || folder.id}`);
   out.note(`for ${others.map((r) => r.username || r.did).join(', ')} and the Owner (${owner.username || owner.did}).`);
-  for (const r of recipients) {
-    if (r.status === 'new') out.note(`First time sealing for ${r.username || r.did} here: remembering their key.`);
+  if (firstContact) announceFirstContact(o, serverId, owner);
+  if (ownerChangeAccepted) {
+    out.note(`Accepted ${owner.username || 'the Owner'} (${owner.did}) as this Mainframe's Owner from now on.`);
   }
+  if (newPeople.length) announceNewPeople(out, newPeople);
   checkStopped(signal);
 
   const fileId = randomUUID();
@@ -189,6 +201,7 @@ async function sealOpened(o, input) {
     temp.removeSync();
 
     pinKeys(pins, serverId, recipients);
+    pinPeople(pins, serverId, recipients);
     await savePins(o.configDir, pins);
 
     const link = sealLink({ serverId, uploadId: id, requestHash });
@@ -218,6 +231,45 @@ async function sealOpened(o, input) {
   } finally {
     temp.removeSync();
   }
+}
+
+/**
+ * Says, in text and as a JSON event, that this is the first contact with this address: from now on quotient-seal
+ * holds it to this serverId and this Owner.
+ * @param {SealOptions} o
+ * @param {string} serverId
+ * @param {import('./recipients.js').Chosen} owner
+ */
+function announceFirstContact(o, serverId, owner) {
+  o.out.event({ event: 'first-contact', serverId, owner: owner.did });
+  const who = `${owner.username || 'the Owner'} (${owner.did})`;
+  o.out.note(
+    o.owner
+      ? `First contact with the Mainframe at ${o.origin} (serverId ${serverId}). Its Owner is ${who}, the Owner you configured.`
+      : [
+          `First contact with the Mainframe at ${o.origin}: it answers as serverId ${serverId} and lists ${who} as its Owner.`,
+          'quotient-seal takes that on trust this once, and from now on refuses another Mainframe or Owner at this address.',
+          'To be sure, compare that Quotient ID with the Owner’s Quotient ID in the Terminal app on their phone, or set',
+          'QUOTIENT_OWNER (or "owner" in the config file) to it, so even a first contact is checked.',
+        ].join('\n'),
+  );
+}
+
+/**
+ * Says, before anything is encrypted, who quotient-seal is sealing for here for the first time, on the Mainframe's word.
+ * @param {import('./output.js').Output} out
+ * @param {import('./recipients.js').Chosen[]} people
+ */
+function announceNewPeople(out, people) {
+  out.event({ event: 'first-contact-people', people: people.map((p) => ({ username: p.username, did: p.did })) });
+  out.note(
+    [
+      'First time sealing for these people on this Mainframe. Their Quotient IDs come from the Mainframe’s list,',
+      'taken on trust this once and remembered from now on:',
+      ...people.map((p) => `  ${p.username || '(no name)'}  ${p.did}`),
+      'To be sure, use --to with the Quotient ID (0x…) each person gave you.',
+    ].join('\n'),
+  );
 }
 
 /** @param {string} path */

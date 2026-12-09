@@ -7,6 +7,7 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isDid } from './keys.js';
 
 export class ConfigError extends Error {
   /** @param {string} message */
@@ -58,7 +59,7 @@ export function parseOrigin(text) {
  * Reads the config file, refusing one that anyone but its owner could read or change.
  * @param {string} file
  * @param {NodeJS.Platform} platform
- * @returns {Promise<{ mainframe?: unknown, accessKey?: unknown } | null>}
+ * @returns {Promise<{ mainframe?: unknown, accessKey?: unknown, owner?: unknown } | null>}
  */
 async function readConfigFile(file, platform) {
   /** @type {import('node:fs/promises').FileHandle} */
@@ -100,8 +101,11 @@ async function readConfigFile(file, platform) {
 }
 
 /**
+ * Where the Mainframe is, its access key, and (optionally) the Owner's Quotient ID that anchors who the Owner is
+ * (CONTRACT §5). The Owner comes from the same place as the address: QUOTIENT_OWNER with the environment, `"owner"`
+ * with the config file.
  * @param {{ env: Record<string, string | undefined>, home: string, platform?: NodeJS.Platform }} options
- * @returns {Promise<{ origin: string, accessKey: string }>}
+ * @returns {Promise<{ origin: string, accessKey: string, owner?: string }>}
  */
 export async function loadConfig({ env, home, platform = process.platform }) {
   const file = join(configDir(home), 'config.json');
@@ -120,6 +124,8 @@ export async function loadConfig({ env, home, platform = process.platform }) {
   let mainframe;
   /** @type {string | undefined} */
   let accessKey;
+  /** @type {string | undefined} */
+  let owner;
   if (envMainframe || envAccessKey) {
     // From the environment: both values, and the config file isn't read at all.
     if (!envMainframe || !envAccessKey) {
@@ -134,11 +140,24 @@ export async function loadConfig({ env, home, platform = process.platform }) {
     }
     mainframe = envMainframe;
     accessKey = envAccessKey;
+    owner = env.QUOTIENT_OWNER || undefined;
   } else {
     const fromFile = await readConfigFile(file, platform);
     if (!fromFile) throw setup();
+    if (env.QUOTIENT_OWNER) {
+      // Otherwise a QUOTIENT_OWNER slipped into the environment could replace the Owner the config file anchors.
+      throw new ConfigError(
+        `QUOTIENT_OWNER is set, but the Mainframe's address and key come from ${file}. The Owner comes from the same ` +
+          'place as the address: put it in the config file as "owner", or set QUOTIENT_MAINFRAME and ' +
+          'QUOTIENT_ACCESS_KEY too.',
+      );
+    }
     mainframe = typeof fromFile.mainframe === 'string' && fromFile.mainframe ? fromFile.mainframe : undefined;
     accessKey = typeof fromFile.accessKey === 'string' && fromFile.accessKey ? fromFile.accessKey : undefined;
+    if (fromFile.owner !== undefined && typeof fromFile.owner !== 'string') {
+      throw new ConfigError(`"owner" in ${file} must be the Owner's Quotient ID, 0x followed by 40 hex digits.`);
+    }
+    owner = /** @type {string | undefined} */ (fromFile.owner) || undefined;
     if (!mainframe || !accessKey) {
       throw new ConfigError(
         `${file} needs both "mainframe" and "accessKey": the address and the key come from the same place.`,
@@ -150,5 +169,8 @@ export async function loadConfig({ env, home, platform = process.platform }) {
       'The access key doesn’t look like a Quotient access key (qat_…). Copy it again from the Terminal app.',
     );
   }
-  return { origin: parseOrigin(mainframe), accessKey };
+  if (owner !== undefined && !isDid(owner)) {
+    throw new ConfigError("The configured Owner must be the Owner's Quotient ID: 0x followed by 40 hex digits.");
+  }
+  return { origin: parseOrigin(mainframe), accessKey, ...(owner ? { owner: owner.toLowerCase() } : {}) };
 }

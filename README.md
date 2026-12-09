@@ -72,12 +72,21 @@ node src/cli.js --help        # or: npm link, then quotient-seal --help
 
    The address and the key always come from the same place: both from the environment (then the file isn't read), or both from the file. The tool refuses a mix, such as `QUOTIENT_MAINFRAME` set with the key left in the file, so the key is only ever sent to the address it was set up with. The tool refuses a config file that anyone else on the computer can read or change, and says how to fix it (on Linux and macOS; Windows has no such modes, so there the folder's permissions protect it). The key is **never** taken from the command line, where other people on the computer could see it.
 
+3. **Anchor the Owner (recommended).** Tell quotient-seal the Owner's Quotient ID (`0x…`), which the Owner can read in the Terminal app on their phone. It then refuses, from the very first run, a Mainframe that names anyone else as its Owner:
+
+   ```sh
+   export QUOTIENT_OWNER=0x…                         # with the environment
+   ```
+
+   or `"owner": "0x…"` in `config.json`, beside the address and the key. The Owner comes from the same place as the address. Without it, the first contact is taken on trust (see "What quotient-seal remembers" below).
+
 ## Use
 
 ```
 quotient-seal <file> --folder <name or id> --to <name or 0x…> [--to …]
               [--type <mime>] [--qr <png path>] [--json] [--no-wait | --wait <minutes>]
-              [--accept-key-change <0x…>] [--follow-links]
+              [--accept-key-change <0x…>] [--accept-id-change <0x…>] [--accept-owner-change <0x…>]
+              [--follow-links]
 quotient-seal folders                       the Qfolders this access key covers
 quotient-seal people --folder <name or id>  who can receive a sealed file there
 quotient-seal status <uploadId>             what became of a seal request
@@ -88,9 +97,9 @@ quotient-seal cancel <uploadId>             cancel a seal request that is waitin
 - `--to`: a person's exact name, or their Quotient ID (`0x…`). If two people share a name, the tool refuses and lists their Quotient IDs. The Owner is always included; name at least one other person. At most 64 people in all.
 - `--type`: the file's MIME type. Without it, the type comes from the extension (a small table), or `application/octet-stream`.
 - `--qr <path>`: also save the code as a PNG at that path, as a new file only you can read. The path must not exist yet (the tool refuses a file or link already there, so nobody can plant one to swap the image); a new private directory from `mktemp -d` is a good place. Nothing is written unless you ask.
-- `--json`: print one JSON object per line on stdout, and nothing else: `{"event":"waiting","uploadId":…,"link":…,"qrPng":…}`, then `{"event":"sealed","uploadId":…,"fileId":…}`, or `declined`, `expired`, `failed`, `stopped`, or `{"event":"error","message":…}`. `folders`, `people`, `status` and `cancel` print one event each.
+- `--json`: print one JSON object per line on stdout, and nothing else. First, when they apply, `{"event":"first-contact","serverId":…,"owner":…}` and `{"event":"first-contact-people","people":[{"username":…,"did":…}]}` (see "What quotient-seal remembers"); then `{"event":"waiting","uploadId":…,"link":…,"qrPng":…}`, then `{"event":"sealed","uploadId":…,"fileId":…}`, or `declined`, `expired`, `failed`, `stopped`, or `{"event":"error","message":…}`. `folders`, `people`, `status` and `cancel` print one event each.
 - `--no-wait`: show the code and exit 4 straight away. `--wait <minutes>`: stop waiting after that long. Without either, it waits until the request is sealed, declined or expires (24 hours).
-- `--accept-key-change <0x…>`: see "Changed keys" below.
+- `--accept-key-change <0x…>`, `--accept-id-change <0x…>`, `--accept-owner-change <0x…>`: accept one change the tool refused, naming exactly the Quotient ID it named. See "What quotient-seal remembers" below.
 - `--follow-links`: seal what a symbolic link points to. Without it the tool refuses a link, so a link in a file tree someone else gave you (an archive, a cloned repository) can't send another file, such as an SSH key, under an innocent name. The name sealed is the link's own.
 
 A seal request waits on the Mainframe for up to 24 hours. Ctrl-C stops waiting, not the request: check it later with `quotient-seal status <uploadId>`, or cancel it with `quotient-seal cancel <uploadId>`. Ctrl-C before the code is shown cancels the upload.
@@ -107,9 +116,15 @@ A seal request waits on the Mainframe for up to 24 hours. Ctrl-C stops waiting, 
 
 `status` exits with the same codes for the request's state (4 while it waits).
 
-### Changed keys
+### What quotient-seal remembers
 
-quotient-seal remembers each person's Encryption key per Mainframe in `~/.config/quotient-seal/known-keys.json` (the first time it seals for someone, it accepts and remembers their key). If the Mainframe later lists a different key for that person at the same or a lower key number, the tool refuses: that can be a real new key (a restored phone) or the Mainframe swapping it. Check with the person, then run again with `--accept-key-change <their 0x…>`. A higher key number is a normal key rotation and is accepted. The Terminal app checks keys the same way when it approves.
+The Mainframe's list of people is untrusted, down to who it says the Owner is and which Quotient ID a name means: a hostile Mainframe, or anyone answering for it on the network, could otherwise flag itself as the Owner and read the file. So quotient-seal remembers what it saw, in `~/.config/quotient-seal/known-keys.json` (private to you, mode 0600, refused if it is a link or others could change it), and holds the Mainframe to it:
+
+- **The Mainframe and its Owner.** The first time it reaches a configured address, it records the `serverId` the address answers with and the Owner's Quotient ID, and says so: a note on stderr, and `{"event":"first-contact","serverId":…,"owner":…}` with `--json`. From then on it refuses another `serverId` or another Owner at that address, or another Owner for the same `serverId` at a new address. If the Owner really changed (or the Mainframe was set up again), compare the new Owner's Quotient ID with the one in the Terminal app on their phone, then run again with `--accept-owner-change <the new Owner's 0x…>`.
+- **People's Quotient IDs.** For each person it seals for, it records the Quotient ID behind their user id and their name on that Mainframe. If the Mainframe later gives that user id or name another Quotient ID, it refuses: that can be a real new Quotient ID or someone else behind their name. Check with the person, then run again with `--accept-id-change <their new 0x…>`. Before it encrypts anything for someone the first time, it lists them with their Quotient IDs, on stderr and as `{"event":"first-contact-people","people":[…]}`.
+- **Keys.** It records each person's Encryption key. If the Mainframe later lists a different key at the same or a lower key number, it refuses: that can be a real new key (a restored phone) or the Mainframe swapping it. Check with the person, then run again with `--accept-key-change <their 0x…>`. A higher key number is a normal key rotation and is accepted. The Terminal app checks keys the same way when it approves.
+
+**The limit: the first contact is taken on trust.** The first time quotient-seal reaches a Mainframe, or seals for someone there, it has nothing to compare with, so it trusts the Mainframe's list that once. A setup that doesn't keep `~/.config/quotient-seal/` between runs (a fresh container, a CI job, an agent's sandbox) is at first contact every time. There, anchor the Owner with `QUOTIENT_OWNER` (or `"owner"`) and name people by Quotient ID (`--to 0x…`), with IDs you got from the people themselves, not from `quotient-seal people`. The Terminal app also checks the request when the Owner approves, but by then the file has been encrypted to whoever the list named.
 
 ## For AI agents
 

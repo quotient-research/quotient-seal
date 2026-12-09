@@ -138,3 +138,31 @@ test('a broken config file is refused without printing its contents', async () =
     return true;
   });
 });
+
+test('the Owner comes from the same place as the address: QUOTIENT_OWNER or "owner" in the file', async () => {
+  const OWNER = '0xAbCdEf0123456789aBcDeF0123456789AbCdEf01';
+  const env = { QUOTIENT_MAINFRAME: 'http://10.0.0.2', QUOTIENT_ACCESS_KEY: KEY };
+  assert.deepEqual(await loadConfig({ env: { ...env, QUOTIENT_OWNER: OWNER }, home }), {
+    origin: 'http://10.0.0.2',
+    accessKey: KEY,
+    owner: OWNER.toLowerCase(),
+  });
+  await assert.rejects(loadConfig({ env: { ...env, QUOTIENT_OWNER: 'eric' }, home }), /Quotient ID/);
+
+  const other = await mkdtemp(join(tmpdir(), 'qs-config-owner-'));
+  try {
+    const dir = join(other, '.config', 'quotient-seal');
+    await mkdir(dir, { recursive: true });
+    const file = join(dir, 'config.json');
+    await writeFile(file, JSON.stringify({ mainframe: 'http://10.0.0.3', accessKey: KEY, owner: OWNER }), {
+      mode: 0o600,
+    });
+    assert.equal((await loadConfig({ env: {}, home: other })).owner, OWNER.toLowerCase());
+    // A QUOTIENT_OWNER in the environment can't replace the Owner the file anchors.
+    await assert.rejects(loadConfig({ env: { QUOTIENT_OWNER: OWNER }, home: other }), /same place/);
+    await writeFile(file, JSON.stringify({ mainframe: 'http://10.0.0.3', accessKey: KEY, owner: 42 }), { mode: 0o600 });
+    await assert.rejects(loadConfig({ env: {}, home: other }), /"owner"/);
+  } finally {
+    await rm(other, { recursive: true, force: true });
+  }
+});

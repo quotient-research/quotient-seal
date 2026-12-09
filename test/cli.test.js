@@ -103,7 +103,7 @@ test('Ctrl-C while waiting exits 4 and leaves the request waiting', async () => 
     .map((l) => JSON.parse(l));
   assert.deepEqual(
     events.map((e) => e.event),
-    ['waiting', 'stopped'],
+    ['first-contact', 'first-contact-people', 'waiting', 'stopped'],
   );
   assert.deepEqual(await readdir(temp), []);
   assert.ok(!run.result.stdout.includes(KEY) && !run.result.stderr.includes(KEY));

@@ -32,6 +32,8 @@ const ids = {
 
 /** @type {Awaited<ReturnType<typeof startFakeMainframe>>} */
 let mf;
+/** What the fake Mainframe answers with; tests change it between runs. @type {any} */
+let mfOptions;
 /** @type {string} */
 let work;
 /** @type {string} */
@@ -59,7 +61,7 @@ beforeEach(async () => {
   await mkdir(home);
   await mkdir(temp);
   process.env.TMPDIR = temp;
-  mf = await startFakeMainframe({
+  mfOptions = {
     accessKey: KEY,
     serverId: SERVER_ID,
     folders: [
@@ -80,7 +82,8 @@ beforeEach(async () => {
         }),
       ],
     },
-  });
+  };
+  mf = await startFakeMainframe(mfOptions);
 });
 
 afterEach(async () => {
@@ -222,7 +225,22 @@ test('seals a file: the Phone finds exactly what it checks, and the tool reports
   assert.deepEqual(await readdir(temp), []);
   // The keys used are remembered.
   const pins = JSON.parse(await readFile(join(home, '.config', 'quotient-seal', 'known-keys.json'), 'utf8'));
-  assert.deepEqual(Object.keys(pins.servers[SERVER_ID]).sort(), [owner.did, alice.did, bob.did].sort());
+  assert.deepEqual(Object.keys(pins.servers[SERVER_ID].keys).sort(), [owner.did, alice.did, bob.did].sort());
+  // So are the Mainframe and Owner this address means, and the Quotient ID behind each person.
+  assert.deepEqual(pins.mainframes[mf.origin], { serverId: SERVER_ID, owner: owner.did });
+  assert.deepEqual(pins.servers[SERVER_ID].userIds, {
+    [ids.owner]: owner.did,
+    [ids.alice]: alice.did,
+    [ids.bob]: bob.did,
+  });
+  assert.deepEqual(pins.servers[SERVER_ID].usernames, { eric: owner.did, alice: alice.did, bob: bob.did });
+  // The first contact was announced, before anything was encrypted.
+  assert.match(out.stderr, new RegExp(`First contact with the Mainframe at ${mf.origin}`));
+  assert.ok(out.stderr.includes(SERVER_ID) && out.stderr.includes(owner.did));
+  assert.match(out.stderr, /QUOTIENT_OWNER/);
+  assert.match(out.stderr, /First time sealing for these people/);
+  assert.ok(out.stderr.indexOf('First time sealing') < out.stderr.indexOf('Encrypting'));
+  assert.ok(out.stderr.includes(alice.did) && out.stderr.includes(bob.did));
   // The key went only in the Authorization header, and only to the fake mainframe.
   assert.ok(mf.log.every((r) => !r.url.includes(KEY)));
 });
@@ -240,9 +258,11 @@ test('--json prints one JSON object per event and nothing else', async () => {
     .map((line) => JSON.parse(line));
   assert.deepEqual(
     events.map((e) => e.event),
-    ['waiting', 'sealed'],
+    ['first-contact', 'first-contact-people', 'waiting', 'sealed'],
   );
-  const [waiting, sealed] = events;
+  const [firstContact, firstPeople, waiting, sealed] = events;
+  assert.deepEqual(firstContact, { event: 'first-contact', serverId: SERVER_ID, owner: owner.did });
+  assert.deepEqual(firstPeople, { event: 'first-contact-people', people: [{ username: 'bob', did: bob.did }] });
   assert.deepEqual(Object.keys(waiting).sort(), ['event', 'link', 'qrPng', 'uploadId']);
   assert.equal(waiting.qrPng, null);
   assert.equal(waiting.link, linkIn(waiting.link).link);
@@ -277,9 +297,19 @@ test('--no-wait shows the code and exits 4, leaving the request waiting', async 
     .map((l) => JSON.parse(l));
   assert.deepEqual(
     events.map((e) => e.event),
+    ['first-contact', 'first-contact-people', 'waiting', 'stopped'],
+  );
+  assert.equal(mf.sessions.get(events[2].uploadId)?.state, 'waiting');
+
+  // The second time, nothing is new.
+  const again = await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait', '--json']);
+  assert.deepEqual(
+    again.stdout
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l).event),
     ['waiting', 'stopped'],
   );
-  assert.equal(mf.sessions.get(events[0].uploadId)?.state, 'waiting');
 });
 
 test('--wait gives up after that many minutes with exit 4', async () => {
@@ -362,7 +392,13 @@ test('the access key is never taken from the command line', async () => {
 test('a changed key refuses until --accept-key-change names it', async () => {
   const dir = join(home, '.config', 'quotient-seal');
   await mkdir(dir, { recursive: true });
-  const pins = { v: 1, servers: { [SERVER_ID]: { [bob.did]: { x25519: makePerson().publicKey, index: 0 } } } };
+  const pins = {
+    v: 2,
+    mainframes: {},
+    servers: {
+      [SERVER_ID]: { keys: { [bob.did]: { x25519: makePerson().publicKey, index: 0 } }, userIds: {}, usernames: {} },
+    },
+  };
   await writeFile(join(dir, 'known-keys.json'), JSON.stringify(pins), { mode: 0o600 });
   const refused = await run([file, '--folder', FOLDER, '--to', 'bob']);
   assert.equal(refused.code, 1);
@@ -375,7 +411,100 @@ test('a changed key refuses until --accept-key-change names it', async () => {
   const accepted = await run([file, '--folder', FOLDER, '--to', 'bob', '--accept-key-change', bob.did]);
   assert.equal(accepted.code, 0, accepted.stderr);
   const after = JSON.parse(await readFile(join(dir, 'known-keys.json'), 'utf8'));
-  assert.equal(after.servers[SERVER_ID][bob.did].x25519, bob.publicKey);
+  assert.equal(after.servers[SERVER_ID].keys[bob.did].x25519, bob.publicKey);
+});
+
+test('after first contact, a Mainframe that flags another Owner is refused before anything is sent', async () => {
+  const first = await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait']);
+  assert.equal(first.code, 4, first.stderr);
+  const sent = mf.sessions.size;
+
+  // The reviewer's attack: the Mainframe clears the real Owner's flag and flags an attacker under the same name.
+  const attacker = makePerson();
+  const members = mfOptions.recipients[FOLDER];
+  members[0] = { ...members[0], isOwner: false };
+  members.push(
+    candidate(attacker, { userId: '55555555-0000-4000-8000-000000000000', username: 'eric', isOwner: true }),
+  );
+  const refused = await run([file, '--folder', FOLDER, '--to', bob.did, '--json']);
+  assert.equal(refused.code, 1);
+  const event = JSON.parse(refused.stdout.trim());
+  assert.equal(event.event, 'error');
+  assert.ok(event.message.includes(attacker.did) && event.message.includes(owner.did));
+  assert.match(event.message, /--accept-owner-change/);
+  assert.equal(mf.sessions.size, sent, 'nothing was uploaded');
+  assert.deepEqual(await readdir(temp), [], 'nothing was even encrypted');
+
+  // Naming another Quotient ID doesn't help; naming the new Owner does (a real change of Owner).
+  const wrong = await run([file, '--folder', FOLDER, '--to', 'bob', '--accept-owner-change', makePerson().did]);
+  assert.equal(wrong.code, 1);
+  const accepted = await run([
+    file,
+    '--folder',
+    FOLDER,
+    '--to',
+    'bob',
+    '--no-wait',
+    '--accept-owner-change',
+    attacker.did,
+  ]);
+  assert.equal(accepted.code, 4, accepted.stderr);
+  assert.match(accepted.stderr, /Accepted eric/);
+});
+
+test('a known address answering with another serverId is refused', async () => {
+  assert.equal((await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait'])).code, 4);
+  mfOptions.serverId = '0b1c1d4e-5b7a-4c1e-9d55-0e3a2b9c8f11';
+  const refused = await run([file, '--folder', FOLDER, '--to', 'bob']);
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /another Mainframe.*0b1c1d4e.*--accept-owner-change/s);
+  assert.equal(mf.sessions.size, 1);
+});
+
+test('an attacker behind a name sealed for before is refused until --accept-id-change names it', async () => {
+  assert.equal((await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait'])).code, 4);
+  const attacker = makePerson();
+  const members = mfOptions.recipients[FOLDER];
+  const at = members.findIndex((/** @type {any} */ c) => c.username === 'bob');
+  members[at] = candidate(attacker, { userId: '66666666-0000-4000-8000-000000000000', username: 'bob' });
+  const refused = await run([file, '--folder', FOLDER, '--to', 'bob']);
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /another Quotient ID/);
+  assert.ok(refused.stderr.includes(bob.did));
+  assert.equal(mf.sessions.size, 1);
+  const accepted = await run([
+    file,
+    '--folder',
+    FOLDER,
+    '--to',
+    'bob',
+    '--no-wait',
+    '--accept-id-change',
+    attacker.did,
+  ]);
+  assert.equal(accepted.code, 4, accepted.stderr);
+});
+
+test('QUOTIENT_OWNER refuses another Owner at once, even on first contact', async () => {
+  const other = makePerson();
+  const refused = await run([file, '--folder', FOLDER, '--to', 'bob'], { env: { QUOTIENT_OWNER: other.did } });
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /the Owner you configured/);
+  assert.equal(mf.sessions.size, 0);
+  assert.ok(!existsSync(join(home, '.config', 'quotient-seal', 'known-keys.json')), 'nothing was remembered');
+
+  const ok = await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait'], { env: { QUOTIENT_OWNER: owner.did } });
+  assert.equal(ok.code, 4, ok.stderr);
+  assert.match(ok.stderr, /the Owner you configured/);
+});
+
+test('the --accept-…-change flags take only a Quotient ID', async () => {
+  for (const flag of ['--accept-key-change', '--accept-id-change', '--accept-owner-change']) {
+    const out = await run([file, '--folder', FOLDER, '--to', 'bob', flag, 'bob']);
+    assert.equal(out.code, 1);
+    assert.match(out.stderr, new RegExp(`${flag} takes a Quotient ID`));
+  }
+  assert.equal(mf.log.length, 0);
 });
 
 test('someone who cannot receive sealed files is refused, saying why', async () => {
@@ -452,7 +581,11 @@ test('people lists who can receive and why not', async () => {
 
 test('status reports a request and exits with its code; cancel cancels it', async () => {
   const first = await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait', '--json']);
-  const { uploadId } = JSON.parse(first.stdout.split('\n')[0]);
+  const { uploadId } = first.stdout
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l))
+    .find((e) => e.event === 'waiting');
   const waiting = await run(['status', uploadId, '--json']);
   assert.equal(waiting.code, 4);
   assert.equal(JSON.parse(waiting.stdout).event, 'waiting');
