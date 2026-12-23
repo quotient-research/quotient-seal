@@ -39,7 +39,7 @@
     "lint": "biome check ."
   },
   "dependencies": {
-    "@noble/curves": "2.4.0",
+    "@noble/curves": "2.5.1",
     "@noble/hashes": "2.5.0",
     "age-encryption": "0.3.1",
     "uqr": "0.1.3"
