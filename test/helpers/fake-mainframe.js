@@ -33,6 +33,8 @@ export async function startFakeMainframe(options) {
     redirect: false,
     /** Fail this many chunk PUTs with 503 before accepting them. */
     failChunks: 0,
+    /** Fail this many status checks with 503 before answering them. */
+    failStatus: 0,
     /** Called on every status poll, to play the Phone. */
     /** @type {((session: Session, polls: number) => void) | null} */
     onStatus: null,
@@ -167,6 +169,10 @@ export async function startFakeMainframe(options) {
       if (m && req.method === 'GET') {
         const s = sessions.get(m[1]);
         if (!s) return problem(403, 'Access token is not allowed for this folder');
+        if (control.failStatus > 0) {
+          control.failStatus--;
+          return problem(503, 'busy');
+        }
         control.statusPolls++;
         control.onStatus?.(s, control.statusPolls);
         const received = [...s.chunks.keys()].sort((a, b) => a - b);

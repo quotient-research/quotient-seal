@@ -63,6 +63,7 @@ The tool remembers the Mainframe's Owner and each person's Quotient ID in `~/.co
 - **The Owner you configured doesn't match:** stop and tell the person. Don't change `QUOTIENT_OWNER` to make it pass.
 - **Another Quotient ID behind a name** ("…gives them another Quotient ID…"): tell the person; they should check with that person. Only if they confirm, run again with `--accept-id-change <0x…>`.
 - **A changed key** ("their Encryption key changed…"): don't add `--accept-key-change` on your own. Tell the person; they should check with that person (a restored phone gives a new key, but so would a Mainframe swapping it). Only if they confirm, run again with `--accept-key-change <0x…>`.
+- **Another run remembered something else** ("While this file was uploading, another run…"): run the same command again. If it then refuses for one of the reasons above, follow that one.
 - **Someone can't receive sealed files** (no key yet, a Held identity): tell the person why, as the tool says. That person needs the latest Terminal app.
 - **Two people share a name:** the tool lists their Quotient IDs (`0x…`). Ask the person which one, and use `--to 0x…`.
 - **The Mainframe can't take seal requests yet:** the Owner needs to update the Mainframe.

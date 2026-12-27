@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, symlinkSync } from 'node:fs';
+import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -353,6 +353,12 @@ test('a chunk that fails is sent again', async () => {
   assert.equal(out.code, 0, out.stderr);
 });
 
+test('a status check that fails right after the upload is tried again', async () => {
+  mf.control.failStatus = 2;
+  const out = await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait']);
+  assert.equal(out.code, 4, out.stderr);
+});
+
 test('a Mainframe without seal requests is refused before anything is encrypted', async () => {
   mf.control.sealRequests = false;
   const out = await run([file, '--folder', FOLDER, '--to', 'bob']);
@@ -412,6 +418,38 @@ test('a changed key refuses until --accept-key-change names it', async () => {
   assert.equal(accepted.code, 0, accepted.stderr);
   const after = JSON.parse(await readFile(join(dir, 'known-keys.json'), 'utf8'));
   assert.equal(after.servers[SERVER_ID].keys[bob.did].x25519, bob.publicKey);
+});
+
+test('what another run remembers during the upload is kept', async () => {
+  const pinFile = join(home, '.config', 'quotient-seal', 'known-keys.json');
+  assert.equal((await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait'])).code, 4);
+  const bobsNewKey = makePerson().publicKey;
+  mf.control.onChunk = () => {
+    const pins = JSON.parse(readFileSync(pinFile, 'utf8'));
+    pins.servers[SERVER_ID].keys[bob.did] = { x25519: bobsNewKey, index: 0 };
+    writeFileSync(pinFile, JSON.stringify(pins));
+  };
+  const out = await run([file, '--folder', FOLDER, '--to', 'alice', '--no-wait']);
+  assert.equal(out.code, 4, out.stderr);
+  const { keys } = JSON.parse(await readFile(pinFile, 'utf8')).servers[SERVER_ID];
+  assert.equal(keys[bob.did].x25519, bobsNewKey);
+  assert.equal(keys[alice.did].x25519, alice.publicKey);
+});
+
+test('a run stops when another one remembered someone else behind the same name during the upload', async () => {
+  const pinFile = join(home, '.config', 'quotient-seal', 'known-keys.json');
+  const other = makePerson().did;
+  mf.control.onChunk = () => {
+    const pins = JSON.parse(readFileSync(pinFile, 'utf8'));
+    pins.servers[SERVER_ID] = { keys: {}, userIds: {}, usernames: { bob: other } };
+    writeFileSync(pinFile, JSON.stringify(pins));
+  };
+  const out = await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait']);
+  assert.equal(out.code, 1);
+  assert.match(out.stderr, /another run/i);
+  assert.doesNotMatch(out.stdout, /quotient:\/\/seal/);
+  assert.equal([...mf.sessions.values()][0].state, 'failed', 'the upload is cancelled');
+  assert.equal(JSON.parse(await readFile(pinFile, 'utf8')).servers[SERVER_ID].usernames.bob, other);
 });
 
 test('after first contact, a Mainframe that flags another Owner is refused before anything is sent', async () => {

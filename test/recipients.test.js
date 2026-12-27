@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @ts-check
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { emptyPins, loadPins, pinKeys, pinPeople, savePins, setAnchor } from '../src/pins.js';
+import { emptyPins, loadPins, pinKeys, pinPeople, savePins, setAnchor, updatePins } from '../src/pins.js';
 import { chooseRecipients, evaluateCandidate } from '../src/recipients.js';
 import { candidate, makePerson, signRaw, statementText } from './helpers/identities.js';
 
@@ -582,4 +582,15 @@ test('the pin file is refused when it is a link or others could change it', {
   await mkdir(old, { recursive: true });
   await writeFile(join(old, 'known-keys.json'), JSON.stringify({ v: 1, servers: {} }), { mode: 0o600 });
   await assert.rejects(loadPins(old), /damaged/);
+});
+
+test('a lock left by a run that was killed does not block the next one', async () => {
+  const sub = await mkdtemp(join(dir, 'lock-'));
+  const lock = join(sub, 'known-keys.json.lock');
+  await writeFile(lock, '');
+  await utimes(lock, new Date(), new Date(Date.now() - 60_000));
+  const p = makePerson();
+  await updatePins(sub, (pins) => pinPeople(pins, SERVER, [{ userId: 'u-p', username: 'p', did: p.did }]));
+  assert.equal((await loadPins(sub)).servers[SERVER].usernames.p, p.did);
+  assert.deepEqual(await readdir(sub), ['known-keys.json']);
 });

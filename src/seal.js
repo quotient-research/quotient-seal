@@ -11,7 +11,7 @@ import { ciphertextSize, encryptBody, makeTempDir, openInput } from './body.js';
 import { HttpError } from './http.js';
 import { sealLink } from './link.js';
 import { GUID, requestStatus, resolveFolder, sealedRecipients, serverInfo } from './mainframe.js';
-import { loadPins, pinKeys, pinPeople, savePins, setAnchor } from './pins.js';
+import { pinKeys, pinPeople, refuseChanged, setAnchor, updatePins } from './pins.js';
 import { encodePng } from './png.js';
 import { qrMatrix, renderTerminal } from './qr.js';
 import { chooseRecipients } from './recipients.js';
@@ -21,7 +21,7 @@ import { buildSealRequest, cleanFileName, encryptSealRequest, MAX_PLAIN_SIZE, ty
 export const MAX_BODY_SIZE = 4 * 1024 ** 3;
 /** How long the mainframe keeps a waiting request (`ChunkedUpload:SealRequestHours`, CONTRACT §3.1). */
 const REQUEST_HOURS = 24;
-const CHUNK_ATTEMPTS = 4;
+const UPLOAD_ATTEMPTS = 4;
 const POLL_FAILURES_ALLOWED = 20;
 
 export const EXIT = { sealed: 0, error: 1, declined: 2, expired: 3, failed: 3, stopped: 4, waiting: 4 };
@@ -99,23 +99,23 @@ async function sealOpened(o, input) {
   const { serverId } = await serverInfo(client, signal);
   const folder = await resolveFolder(client, o.folder, signal);
   const candidates = await sealedRecipients(client, folder.id, signal);
-  const pins = await loadPins(o.configDir);
-  const { owner, recipients, anchor, firstContact, ownerChangeAccepted, newPeople } = chooseRecipients({
-    candidates,
-    to: o.to,
-    serverId,
-    pins,
-    origin: o.origin,
-    configuredOwner: o.owner,
-    acceptKeyChanges: o.acceptKeyChanges,
-    acceptIdChanges: o.acceptIdChanges,
-    acceptOwnerChange: o.acceptOwnerChange,
+  const { pins, chosen } = await updatePins(o.configDir, (pins) => {
+    const chosen = chooseRecipients({
+      candidates,
+      to: o.to,
+      serverId,
+      pins,
+      origin: o.origin,
+      configuredOwner: o.owner,
+      acceptKeyChanges: o.acceptKeyChanges,
+      acceptIdChanges: o.acceptIdChanges,
+      acceptOwnerChange: o.acceptOwnerChange,
+    });
+    // Which Mainframe and which Owner this address means is remembered at once, so every later run is held to it.
+    if (chosen.anchor) setAnchor(pins, o.origin, chosen.anchor);
+    return { pins, chosen };
   });
-  // Which Mainframe and which Owner this address means is remembered at once, so every later run is held to it.
-  if (anchor) {
-    setAnchor(pins, o.origin, anchor);
-    await savePins(o.configDir, pins);
-  }
+  const { owner, recipients, firstContact, ownerChangeAccepted, newPeople } = chosen;
   // An age header is the version line, one 98-byte X25519 stanza per person and the MAC line, so the encrypted size is
   // known before encrypting: refuse a file that would end up over the Mainframe's limit now, not after 4 GB of work.
   if (ciphertextSize(22 + 98 * recipients.length + 48, info.size) > MAX_BODY_SIZE) {
@@ -200,9 +200,11 @@ async function sealOpened(o, input) {
     await uploadChunks(o, id, join(temp.dir, 'body.age'), body.size, chunkSize, totalChunks);
     temp.removeSync();
 
-    pinKeys(pins, serverId, recipients);
-    pinPeople(pins, serverId, recipients);
-    await savePins(o.configDir, pins);
+    await updatePins(o.configDir, (latest) => {
+      refuseChanged(latest, pins, o.origin, serverId, recipients);
+      pinKeys(latest, serverId, recipients);
+      pinPeople(latest, serverId, recipients);
+    });
 
     const link = sealLink({ serverId, uploadId: id, requestHash });
     const matrix = qrMatrix(link);
@@ -342,7 +344,29 @@ async function cancelQuietly(o, uploadId) {
 }
 
 /**
- * Sends the body in chunks, each tried a few times, then checks the Mainframe has them all.
+ * Runs `request` again, a few times, while the Mainframe is busy or can't be reached.
+ * @template T
+ * @param {SealOptions} o
+ * @param {() => Promise<T>} request
+ * @returns {Promise<T>}
+ */
+async function withRetries(o, request) {
+  for (let attempt = 1; ; attempt++) {
+    checkStopped(o.signal);
+    try {
+      return await request();
+    } catch (err) {
+      checkStopped(o.signal);
+      if (!(err instanceof HttpError) || attempt >= UPLOAD_ATTEMPTS) throw err;
+      const { status } = err;
+      if (status !== undefined && status !== 408 && status !== 429 && status < 500) throw err;
+      await sleep(o.retryDelayMs * 2 ** (attempt - 1));
+    }
+  }
+}
+
+/**
+ * Sends the body in chunks, then checks the Mainframe has them all. Each request is tried a few times.
  * @param {SealOptions} o
  * @param {string} uploadId
  * @param {string} path
@@ -358,23 +382,11 @@ async function uploadChunks(o, uploadId, path, total, chunkSize, count) {
       const length = Math.min(chunkSize, total - index * chunkSize);
       const bytes = Buffer.alloc(length);
       await handle.read(bytes, 0, length, index * chunkSize);
-      for (let attempt = 1; ; attempt++) {
-        checkStopped(o.signal);
-        try {
-          await o.client.put(`/api/uploads/${uploadId}/chunks/${index}`, bytes, {
-            signal: o.signal,
-            timeoutMs: 10 * 60_000,
-          });
-          return;
-        } catch (err) {
-          checkStopped(o.signal);
-          const status = err instanceof HttpError ? err.status : undefined;
-          const retryable = status === undefined || status === 408 || status === 429 || status >= 500;
-          if (!retryable || attempt >= CHUNK_ATTEMPTS) throw err;
-          await sleep(o.retryDelayMs * 2 ** (attempt - 1));
-        }
-      }
+      await withRetries(o, () =>
+        o.client.put(`/api/uploads/${uploadId}/chunks/${index}`, bytes, { signal: o.signal, timeoutMs: 10 * 60_000 }),
+      );
     };
+    const missingChunks = async () => (await withRetries(o, () => requestStatus(o.client, uploadId, o.signal))).missing;
     let reported = 0;
     for (let i = 0; i < count; i++) {
       await send(i);
@@ -384,12 +396,12 @@ async function uploadChunks(o, uploadId, path, total, chunkSize, count) {
         reported = percent;
       }
     }
-    const { missing } = await requestStatus(o.client, uploadId, o.signal);
+    const missing = await missingChunks();
     for (const i of missing) {
       if (i < 0 || i >= count) throw new Error('The Mainframe reported a chunk that doesn’t exist.');
       await send(i);
     }
-    if (missing.length && (await requestStatus(o.client, uploadId, o.signal)).missing.length) {
+    if (missing.length && (await missingChunks()).length) {
       throw new Error('The Mainframe is still missing part of the upload.');
     }
   } finally {
