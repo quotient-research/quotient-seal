@@ -2,10 +2,8 @@
   "compilerOptions": {
     "target": "es2023",
     "module": "nodenext",
-    "moduleResolution": "nodenext",
     "lib": ["es2023"],
     "types": ["node"],
-    "allowJs": true,
     "checkJs": true,
     "noEmit": true,
     "strict": true,

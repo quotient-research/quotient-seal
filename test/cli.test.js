@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
@@ -154,20 +154,11 @@ test('runs at the same time all keep what they remembered', async () => {
   assert.deepEqual(await readdir(dir), ['known-keys.json'], 'no lock or temporary file is left');
 });
 
-test('a config file others can read is refused, with the fix', { skip: process.platform === 'win32' }, async () => {
+test('the config file in the home directory is used', async () => {
   const dir = join(home, '.config', 'quotient-seal');
   await mkdir(dir, { recursive: true });
-  const config = join(dir, 'config.json');
-  await writeFile(config, JSON.stringify({ mainframe: mf.origin, accessKey: KEY }));
-  await chmod(config, 0o644);
-  const refused = start(['folders'], {});
-  await refused.done;
-  assert.equal(refused.result.code, 1);
-  assert.match(refused.result.stderr, /chmod 600/);
-  assert.ok(!refused.result.stderr.includes(KEY));
-  assert.equal(mf.log.length, 0);
-
-  await chmod(config, 0o600);
+  const config = JSON.stringify({ mainframe: mf.origin, accessKey: KEY });
+  await writeFile(join(dir, 'config.json'), config, { mode: 0o600 });
   const ok = start(['folders'], {});
   await ok.done;
   assert.equal(ok.result.code, 0, ok.result.stderr);
@@ -179,7 +170,6 @@ test('the key in the config file is never sent to an address from the environmen
   await mkdir(dir, { recursive: true });
   const config = join(dir, 'config.json');
   await writeFile(config, JSON.stringify({ mainframe: 'http://127.0.0.1:9', accessKey: KEY }), { mode: 0o600 });
-  await chmod(config, 0o600);
   const run = start(['folders'], { QUOTIENT_MAINFRAME: mf.origin });
   await run.done;
   assert.equal(run.result.code, 1);

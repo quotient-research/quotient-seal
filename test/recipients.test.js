@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @ts-check
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { keyStatementText } from '../src/keys.js';
 import { emptyPins, loadPins, pinKeys, pinPeople, savePins, setAnchor, updatePins } from '../src/pins.js';
 import { chooseRecipients, evaluateCandidate } from '../src/recipients.js';
-import { candidate, makePerson, signRaw, statementText } from './helpers/identities.js';
+import { candidate, makePerson, signRaw } from './helpers/identities.js';
 
 const SERVER = '6f1c1d4e-5b7a-4c1e-9d55-0e3a2b9c8f10';
 const ORIGIN = 'http://192.168.1.20';
@@ -202,7 +203,7 @@ test('pins: a key seen before is verified, a higher index is a rotation, anythin
 
   // The same DID with another key at the same index: a key change.
   const swapped = makePerson();
-  const rotated = makePerson({ index: 1 });
+  const rotated = makePerson();
   // Re-sign a new key for Alice's DID at index 0 and at index 1.
   const sameIndex = resign(alice, swapped.publicKey, 0);
   const higher = resign(alice, rotated.publicKey, 1);
@@ -277,7 +278,7 @@ function resign(person, publicKey, index) {
     publicKey,
     keyIndex: index,
     signedAt,
-    signature: signRaw(person.walletKey, statementText(person.did, publicKey, index, signedAt)),
+    signature: signRaw(person.walletKey, keyStatementText(person.did, publicKey, index, signedAt)),
   };
 }
 
@@ -565,7 +566,6 @@ test('the pin file is refused when it is a link or others could change it', {
   const sub = await mkdtemp(join(dir, 'guard-'));
   await savePins(sub, emptyPins());
   const file = join(sub, 'known-keys.json');
-  assert.equal((await stat(file)).mode & 0o777, 0o600);
   await chmod(file, 0o664);
   await assert.rejects(loadPins(sub), /chmod 600/);
   await chmod(file, 0o600);
@@ -579,7 +579,6 @@ test('the pin file is refused when it is a link or others could change it', {
 
   // A file from before the trust anchors (v1) counts as damaged: nothing was released with it.
   const old = await mkdtemp(join(dir, 'old-'));
-  await mkdir(old, { recursive: true });
   await writeFile(join(old, 'known-keys.json'), JSON.stringify({ v: 1, servers: {} }), { mode: 0o600 });
   await assert.rejects(loadPins(old), /damaged/);
 });

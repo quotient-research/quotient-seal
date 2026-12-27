@@ -26,11 +26,6 @@ const POLL_FAILURES_ALLOWED = 20;
 
 export const EXIT = { sealed: 0, error: 1, declined: 2, expired: 3, failed: 3, stopped: 4, waiting: 4 };
 
-export const INSTRUCTIONS = [
-  'Open the Terminal app on your phone and scan this code, or point your camera at it.',
-  'Check the file name and the people, then tap Seal.',
-];
-
 /**
  * @typedef {{
  *   client: import('./http.js').Client, out: import('./output.js').Output, configDir: string,
@@ -56,14 +51,7 @@ function size(bytes) {
 
 /** @param {AbortSignal | undefined} signal */
 function checkStopped(signal) {
-  if (signal?.aborted) throw new StoppedError();
-}
-
-export class StoppedError extends Error {
-  constructor() {
-    super('Stopped.');
-    this.name = 'StoppedError';
-  }
+  if (signal?.aborted) throw new Error('Stopped.');
 }
 
 /**
@@ -88,8 +76,7 @@ async function sealOpened(o, input) {
   const { client, out, signal } = o;
 
   // What the file is, before anything is sent.
-  const info = { size: input.size };
-  if (info.size > MAX_PLAIN_SIZE) throw new Error('Sealed files can be at most 4 GB (less 1 MB).');
+  if (input.size > MAX_PLAIN_SIZE) throw new Error('Sealed files can be at most 4 GB (less 1 MB).');
   const name = cleanFileName(basename(o.file));
   const type = typeFor(name, o.type);
   // Refuse a --qr path that is taken now, not after the upload; writeQr checks again when it creates the file.
@@ -118,11 +105,11 @@ async function sealOpened(o, input) {
   const { owner, recipients, firstContact, ownerChangeAccepted, newPeople } = chosen;
   // An age header is the version line, one 98-byte X25519 stanza per person and the MAC line, so the encrypted size is
   // known before encrypting: refuse a file that would end up over the Mainframe's limit now, not after 4 GB of work.
-  if (ciphertextSize(22 + 98 * recipients.length + 48, info.size) > MAX_BODY_SIZE) {
+  if (ciphertextSize(22 + 98 * recipients.length + 48, input.size) > MAX_BODY_SIZE) {
     throw new Error('Encrypted, this file would be over the Mainframe’s 4 GB limit.');
   }
   const others = recipients.slice(1);
-  out.note(`Sealing ${name} (${size(info.size)}, ${type}) in ${folder.name || folder.id}`);
+  out.note(`Sealing ${name} (${size(input.size)}, ${type}) in ${folder.name || folder.id}`);
   out.note(`for ${others.map((r) => r.username || r.did).join(', ')} and the Owner (${owner.username || owner.did}).`);
   if (firstContact) announceFirstContact(o, serverId, owner);
   if (ownerChangeAccepted) {
@@ -141,11 +128,10 @@ async function sealOpened(o, input) {
     const body = await encryptBody({
       source: input.handle,
       dest: join(temp.dir, 'body.age'),
-      expectedSize: info.size,
+      expectedSize: input.size,
       recipients: recipients.map((r) => r.x25519),
       signal,
     });
-    if (body.size > MAX_BODY_SIZE) throw new Error('Encrypted, this file would be over the Mainframe’s 4 GB limit.');
 
     const request = await encryptSealRequest(
       buildSealRequest({
@@ -211,9 +197,10 @@ async function sealOpened(o, input) {
     if (qrPng) await writeQr(qrPng, encodePng(matrix));
     shown = true;
     out.event({ event: 'waiting', uploadId: id, link, qrPng });
-    out.printCode(renderTerminal(matrix, { color: o.color }));
+    out.printCode(renderTerminal(link, { color: o.color }));
     out.print('');
-    out.print(INSTRUCTIONS.join('\n'));
+    out.print('Open the Terminal app on your phone and scan this code, or point your camera at it.');
+    out.print('Check the file name and the people, then tap Seal.');
     out.print('');
     out.print(`Link: ${link}`);
     if (qrPng) out.print(`QR code image: ${qrPng}`);
@@ -225,8 +212,7 @@ async function sealOpened(o, input) {
     return await waitForResult(o, id, folder.name || folder.id);
   } catch (err) {
     if (uploadId && !shown) await cancelQuietly(o, uploadId);
-    if (err instanceof StoppedError || (signal?.aborted && !shown)) {
-      if (shown && uploadId) return stopped(out, uploadId);
+    if (signal?.aborted && !shown) {
       throw new Error(uploadId ? 'Stopped. The upload was cancelled.' : 'Stopped. Nothing was sent.');
     }
     throw err;
@@ -452,21 +438,14 @@ async function waitForResult(o, uploadId, folderName) {
  * @param {string} [folderName]
  */
 export function report(out, uploadId, state, fileId, folderName) {
-  if (state === 'sealed') {
-    out.event({ event: 'sealed', uploadId, fileId });
-    out.print(`Sealed. It's in ${folderName ?? 'the Qfolder'}.${fileId ? ` File id ${fileId}.` : ''}`);
-  } else if (state === 'declined') {
-    out.event({ event: 'declined', uploadId });
-    out.print('Not sealed: the Owner declined it. The upload was deleted.');
-  } else if (state === 'expired') {
-    out.event({ event: 'expired', uploadId });
-    out.print('Not sealed: the request expired before the Owner sealed it. The upload was deleted.');
-  } else if (state === 'failed') {
-    out.event({ event: 'failed', uploadId });
-    out.print('Not sealed: the Mainframe couldn’t complete it, or the upload was cancelled.');
-  } else {
-    out.event({ event: 'waiting', uploadId });
-    out.print('Still waiting for the Owner to seal or decline it.');
-  }
+  const text = {
+    sealed: `Sealed. It's in ${folderName ?? 'the Qfolder'}.${fileId ? ` File id ${fileId}.` : ''}`,
+    declined: 'Not sealed: the Owner declined it. The upload was deleted.',
+    expired: 'Not sealed: the request expired before the Owner sealed it. The upload was deleted.',
+    failed: 'Not sealed: the Mainframe couldn’t complete it, or the upload was cancelled.',
+    waiting: 'Still waiting for the Owner to seal or decline it.',
+  }[state];
+  out.event({ event: state, uploadId, ...(state === 'sealed' ? { fileId } : {}) });
+  out.print(text);
   return EXIT[state];
 }

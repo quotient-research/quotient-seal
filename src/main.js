@@ -4,7 +4,7 @@
 
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { ConfigError, configDir, loadConfig } from './config.js';
+import { configDir, loadConfig } from './config.js';
 import { createClient } from './http.js';
 import { isDid } from './keys.js';
 import { GUID, listFolders, requestStatus, resolveFolder, sealedRecipients, serverInfo } from './mainframe.js';
@@ -70,7 +70,7 @@ export async function main(argv, io) {
   const out = createOutput({ json, stdout: io.stdout, stderr: io.stderr });
   try {
     if (argv.some((a) => /^--(access-?key|key|token)(=|$)/i.test(a))) {
-      throw new ConfigError(
+      throw new Error(
         'The access key is never taken from the command line, where other people on this computer could see it. Set QUOTIENT_ACCESS_KEY or use the config file.',
       );
     }

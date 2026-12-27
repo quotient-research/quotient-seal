@@ -6,7 +6,6 @@
 // included, first.
 
 import { isDid, verifyKeyStatement } from './keys.js';
-import { anchorFor, pinFor, serverPins } from './pins.js';
 import { MAX_RECIPIENTS } from './request.js';
 import { clean } from './text.js';
 
@@ -18,7 +17,6 @@ import { clean } from './text.js';
  *   key?: { x25519: string, index: number }, keyStatus?: KeyStatus, previousDid?: string
  * }} Evaluated
  * @typedef {{ userId: string, username: string, did: string, x25519: string, index: number, status: KeyStatus }} Chosen
- * @typedef {{ serverId: string, owner: string }} Anchor
  */
 
 const USER_ID = /^[0-9A-Za-z-]{1,64}$/;
@@ -54,7 +52,8 @@ export function evaluateCandidate(c, serverId, pins) {
   if (!verdict.ok) return { ...base, status: 'invalid', reason: verdict.reason };
 
   const key = { x25519: c.sealedKey.publicKey.toLowerCase(), index: c.sealedKey.keyIndex };
-  const pinned = pinFor(pins, serverId, did);
+  const server = /** @type {import('./pins.js').ServerPins | undefined} */ (pins.servers[serverId]);
+  const pinned = server?.keys[did];
   /** @type {KeyStatus} */
   const keyStatus = !pinned
     ? 'new'
@@ -63,7 +62,6 @@ export function evaluateCandidate(c, serverId, pins) {
       : 'key-changed';
 
   // Another Quotient ID behind a user id or a name quotient-seal sealed for before.
-  const server = serverPins(pins, serverId);
   const previousDid = [server?.userIds[userId], username ? server?.usernames[username] : undefined].find(
     (known) => known !== undefined && known !== did,
   );
@@ -127,7 +125,7 @@ function usable(e, accepted, who) {
  *   listed: Evaluated, serverId: string, origin: string, pins: import('./pins.js').Pins,
  *   configuredOwner?: string, acceptOwnerChange?: string
  * }} o
- * @returns {{ record: Anchor | null, firstContact: boolean, accepted: boolean }}
+ * @returns {{ record: import('./pins.js').Anchor | null, firstContact: boolean, accepted: boolean }}
  */
 function checkOwner({ listed, serverId, origin, pins, configuredOwner, acceptOwnerChange }) {
   const now = { serverId, owner: listed.did };
@@ -140,7 +138,7 @@ function checkOwner({ listed, serverId, origin, pins, configuredOwner, acceptOwn
     );
   }
   // What this address answered before, or else what any other address for the same Mainframe did.
-  const atOrigin = anchorFor(pins, origin);
+  const atOrigin = /** @type {import('./pins.js').Anchor | undefined} */ (pins.mainframes[origin]);
   const sameServer = Object.values(pins.mainframes).find((a) => a.serverId === serverId);
   const before = atOrigin ?? sameServer;
   if (!before) return { record: now, firstContact: true, accepted: false };
@@ -166,8 +164,8 @@ function checkOwner({ listed, serverId, origin, pins, configuredOwner, acceptOwn
  *   configuredOwner?: string, acceptKeyChanges?: string[], acceptIdChanges?: string[], acceptOwnerChange?: string
  * }} o
  * @returns {{
- *   owner: Chosen, recipients: Chosen[], anchor: Anchor | null, firstContact: boolean, ownerChangeAccepted: boolean,
- *   newPeople: Chosen[]
+ *   owner: Chosen, recipients: Chosen[], anchor: import('./pins.js').Anchor | null, firstContact: boolean,
+ *   ownerChangeAccepted: boolean, newPeople: Chosen[]
  * }}
  */
 export function chooseRecipients({
@@ -183,13 +181,13 @@ export function chooseRecipients({
 }) {
   const keys = new Set(acceptKeyChanges.map((d) => d.toLowerCase()));
   const ids = new Set(acceptIdChanges.map((d) => d.toLowerCase()));
-  const list = candidates.map((c) => ({ raw: c, e: evaluateCandidate(c, serverId, pins) }));
+  const list = candidates.map((c) => evaluateCandidate(c, serverId, pins));
 
-  const owners = list.filter((x) => x.e.isOwner);
+  const owners = list.filter((e) => e.isOwner);
   if (owners.length !== 1) {
     throw new Error('The Mainframe didn’t list exactly one Owner for this Qfolder, so quotient-seal can’t continue.');
   }
-  const listed = owners[0].e;
+  const listed = owners[0];
   const ownerCheck = checkOwner({
     listed,
     serverId,
@@ -206,10 +204,8 @@ export function chooseRecipients({
   const chosen = [];
   const seen = new Set([owner.did]);
   for (const wanted of to) {
-    const matches = isDid(wanted)
-      ? list.filter((x) => x.e.did === wanted.toLowerCase())
-      : list.filter((x) => x.raw?.username === wanted || x.e.username === clean(wanted));
     const shown = clean(wanted);
+    const matches = list.filter((e) => (isDid(wanted) ? e.did === wanted.toLowerCase() : e.username === shown));
     if (matches.length === 0) {
       throw new Error(
         `No one called "${shown}" is in this Qfolder. Run "quotient-seal people --folder …" to see who is.`,
@@ -217,11 +213,11 @@ export function chooseRecipients({
     }
     if (matches.length > 1) {
       throw new Error(
-        `More than one person in this Qfolder is called "${shown}": ${matches.map((m) => m.e.did || '?').join(', ')}. ` +
+        `More than one person in this Qfolder is called "${shown}": ${matches.map((m) => m.did || '?').join(', ')}. ` +
           'Use --to with the Quotient ID (0x…) of the one you mean.',
       );
     }
-    const e = matches[0].e;
+    const e = matches[0];
     if (seen.has(e.did)) continue;
     chosen.push(usable(e, { keys, ids }, 'Recipient'));
     seen.add(e.did);

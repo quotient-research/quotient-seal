@@ -9,17 +9,12 @@ const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 export class HttpError extends Error {
   /**
    * @param {string} message
-   * @param {{ method: string, path: string, status?: number, code?: string }} details
+   * @param {number} [status]
    */
-  constructor(message, details) {
+  constructor(message, status) {
     super(message);
     this.name = 'HttpError';
-    this.method = details.method;
-    this.path = details.path;
-    /** @type {number | undefined} */
-    this.status = details.status;
-    /** @type {string | undefined} The ProblemDetails `code`, when it is a plain identifier. */
-    this.code = details.code;
+    this.status = status;
   }
 }
 
@@ -94,7 +89,7 @@ export function createClient({ origin, accessKey, timeoutMs = 30_000, fetch: fet
     try {
       res = await fetchImpl(url, { method, headers, body, redirect: 'error', signal: AbortSignal.any(signals) });
     } catch (err) {
-      throw new HttpError(`${what} failed: ${describeFailure(err, options.signal)}`, { method, path });
+      throw new HttpError(`${what} failed: ${describeFailure(err, options.signal)}`);
     }
 
     /** @type {any} */
@@ -104,33 +99,25 @@ export function createClient({ origin, accessKey, timeoutMs = 30_000, fetch: fet
       parsed = bytes.length ? JSON.parse(new TextDecoder().decode(bytes)) : null;
     } catch (err) {
       if (err instanceof RangeError) {
-        throw new HttpError(`${what}: the Mainframe's answer was too large.`, { method, path, status: res.status });
+        throw new HttpError(`${what}: the Mainframe's answer was too large.`, res.status);
       }
       parsed = undefined;
     }
 
     if (!res.ok) {
-      const code = typeof parsed?.code === 'string' && /^[a-z0-9_]{1,64}$/.test(parsed.code) ? parsed.code : undefined;
       const extra = hint(res.status);
-      throw new HttpError(`${what} answered ${res.status}.${extra ? ` ${extra}` : ''}`, {
-        method,
-        path,
-        status: res.status,
-        code,
-      });
+      throw new HttpError(`${what} answered ${res.status}.${extra ? ` ${extra}` : ''}`, res.status);
     }
     if (typeof parsed !== 'object' || parsed === null || parsed.success !== true) {
-      throw new HttpError(`${what} answered ${res.status} with something that isn't a Quotient API answer.`, {
-        method,
-        path,
-        status: res.status,
-      });
+      throw new HttpError(
+        `${what} answered ${res.status} with something that isn't a Quotient API answer.`,
+        res.status,
+      );
     }
     return parsed.data;
   }
 
   return {
-    origin,
     /** @param {string} path @param {{ signal?: AbortSignal }} [o] */
     get: (path, o) => request('GET', path, o),
     /** @param {string} path @param {unknown} json @param {{ signal?: AbortSignal }} [o] */

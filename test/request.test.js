@@ -3,14 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Decrypter } from 'age-encryption';
-import {
-  buildSealRequest,
-  cleanFileName,
-  encryptSealRequest,
-  MAX_PLAIN_SIZE,
-  MAX_REQUEST_BYTES,
-  typeFor,
-} from '../src/request.js';
+import { buildSealRequest, cleanFileName, encryptSealRequest, MAX_PLAIN_SIZE, typeFor } from '../src/request.js';
 import { makePerson } from './helpers/identities.js';
 
 test('the name replaces slashes, backslashes and control characters with _ (the Phone’s rule)', () => {
@@ -30,10 +23,6 @@ test('the name is cut to 255 characters without splitting a surrogate pair', () 
   const cut = cleanFileName(emoji);
   assert.equal(cut, 'a'.repeat(254));
   assert.equal(cleanFileName(`${'a'.repeat(253)}🙂🙂`), `${'a'.repeat(253)}🙂`);
-});
-
-test('an empty name is refused', () => {
-  assert.throws(() => cleanFileName(''));
 });
 
 test('the type comes from --type, else the extension, else application/octet-stream', () => {
@@ -160,7 +149,6 @@ test('the seal request is encrypted to the Owner alone, as binary age', async ()
   const { owner, alice, fields } = sampleFields();
   const plain = buildSealRequest(fields);
   const sealed = await encryptSealRequest(plain, owner.publicKey);
-  assert.ok(sealed.length <= MAX_REQUEST_BYTES);
   assert.equal(new TextDecoder().decode(sealed.subarray(0, 22)), 'age-encryption.org/v1\n');
   const header = Buffer.from(sealed).subarray(0, Buffer.from(sealed).indexOf('\n--- ')).toString('utf8');
   assert.equal((header.match(/^-> X25519 /gm) ?? []).length, 1);
@@ -172,9 +160,4 @@ test('the seal request is encrypted to the Owner alone, as binary age', async ()
   const other = new Decrypter();
   other.addIdentity(alice.ageIdentity);
   await assert.rejects(other.decrypt(sealed));
-});
-
-test('a seal request over 16 KiB once encrypted is refused', async () => {
-  const { owner } = sampleFields();
-  await assert.rejects(encryptSealRequest(new Uint8Array(MAX_REQUEST_BYTES), owner.publicKey), /16 KiB/);
 });

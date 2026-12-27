@@ -154,7 +154,7 @@ Several runs at the same time are fine: each keeps what the others recorded. If 
   | [`age-encryption`](https://github.com/FiloSottile/typage) | age v1 encryption, by age's author. Brings `@noble/ciphers`, `@noble/post-quantum` and `@scure/base`. | BSD-3-Clause |
   | [`@noble/curves`](https://github.com/paulmillr/noble-curves) | secp256k1 signature recovery for key statements; the X25519 low-order key check. | MIT |
   | [`@noble/hashes`](https://github.com/paulmillr/noble-hashes) | SHA-256 and keccak-256 (Quotient ID addresses). | MIT |
-  | [`uqr`](https://github.com/unjs/uqr) | The QR code's modules. The PNG writer is the tool's own (`src/png.js`, about 70 lines). | MIT |
+  | [`uqr`](https://github.com/unjs/uqr) | The QR code's modules and the code drawn in the terminal. The PNG writer is the tool's own (`src/png.js`, about 70 lines). | MIT |
 
   The `age1…` key text (bech32) is encoded by the tool itself (`src/bech32.js`, about 60 lines, checked against age-encryption's own encoder in the tests), so no other package is needed. Development uses only TypeScript (type checking), Biome (lint and format) and `@types/node`.
 - **Checked on every pull request:** type check, lint and tests on Node 22 and 24, CodeQL, dependency review and Dependabot. Every GitHub Action is pinned to a full commit SHA.

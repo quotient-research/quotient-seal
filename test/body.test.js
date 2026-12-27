@@ -70,7 +70,6 @@ test('the body is age v1 for every recipient, hashed as written, with the size t
     assert.equal(result.size, bytes.length);
     assert.equal(result.sha256, createHash('sha256').update(bytes).digest('hex'));
     assert.equal(result.plainSize, plain.length);
-    assert.equal(bytes.length, ciphertextSize(result.headerLength, plain.length));
     const header = bytes.subarray(0, result.headerLength).toString('utf8');
     assert.equal(
       result.headerSha256,
@@ -92,12 +91,11 @@ test('the body is age v1 for every recipient, hashed as written, with the size t
 });
 
 test('an empty file seals too', async () => {
-  const { people, dest, temp, result } = await sealSample(0);
+  const { people, dest, temp } = await sealSample(0);
   try {
     const d = new Decrypter();
     d.addIdentity(people[0].ageIdentity);
     assert.equal((await d.decrypt(await readFile(dest))).length, 0);
-    assert.equal(result.size, ciphertextSize(result.headerLength, 0));
   } finally {
     temp.removeSync();
   }

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @ts-check
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { ConfigError, loadConfig, parseOrigin } from '../src/config.js';
+import { loadConfig, parseOrigin } from '../src/config.js';
 
 const KEY = 'qat_testkey1_abcdefghijklmnopqrstuvwxyz012345';
 /** @type {string} */
@@ -37,7 +38,7 @@ test('parseOrigin refuses anything but a bare http(s) origin', () => {
     'host-without-scheme',
     '',
   ]) {
-    assert.throws(() => parseOrigin(bad), ConfigError, bad);
+    assert.throws(() => parseOrigin(bad), /Mainframe address/, bad);
   }
 });
 
@@ -47,8 +48,7 @@ test('the environment is enough, and the config file is not needed', async () =>
 });
 
 test('nothing configured says how to set it up, without guessing', async () => {
-  await assert.rejects(loadConfig({ env: {}, home }), (err) => {
-    assert.ok(err instanceof ConfigError);
+  await assert.rejects(loadConfig({ env: {}, home }), (/** @type {Error} */ err) => {
     assert.match(err.message, /QUOTIENT_MAINFRAME/);
     assert.match(err.message, /config\.json/);
     return true;
@@ -59,8 +59,8 @@ test('a key that is not an access key is refused without echoing it', async () =
   const secret = 'Bearer something-secret-looking\r\nX-Evil: 1';
   await assert.rejects(
     loadConfig({ env: { QUOTIENT_MAINFRAME: 'http://10.0.0.2', QUOTIENT_ACCESS_KEY: secret }, home }),
-    (err) => {
-      assert.ok(err instanceof ConfigError);
+    (/** @type {Error} */ err) => {
+      assert.match(err.message, /access key/);
       assert.ok(!err.message.includes('something-secret-looking'));
       return true;
     },
@@ -72,7 +72,6 @@ test('the config file is read when it is private to its owner', async () => {
   await mkdir(dir, { recursive: true });
   const file = join(dir, 'config.json');
   await writeFile(file, JSON.stringify({ mainframe: 'http://192.168.5.220', accessKey: KEY }), { mode: 0o600 });
-  await chmod(file, 0o600);
   assert.deepEqual(await loadConfig({ env: {}, home }), { origin: 'http://192.168.5.220', accessKey: KEY });
   await chmod(file, 0o400);
   assert.deepEqual(await loadConfig({ env: {}, home }), { origin: 'http://192.168.5.220', accessKey: KEY });
@@ -91,8 +90,7 @@ test('an address from the environment never gets the key from the file, nor the 
     [{ QUOTIENT_MAINFRAME: 'http://elsewhere.example' }, 'QUOTIENT_MAINFRAME', 'QUOTIENT_ACCESS_KEY'],
     [{ QUOTIENT_ACCESS_KEY: KEY }, 'QUOTIENT_ACCESS_KEY', 'QUOTIENT_MAINFRAME'],
   ])) {
-    await assert.rejects(loadConfig({ env, home }), (err) => {
-      assert.ok(err instanceof ConfigError);
+    await assert.rejects(loadConfig({ env, home }), (/** @type {Error} */ err) => {
       assert.match(err.message, new RegExp(`${set} is set but ${unset} isn't`));
       assert.match(err.message, /same place/);
       assert.ok(!err.message.includes(KEY));
@@ -119,8 +117,7 @@ test('a config file others can read is refused, and the message says how to fix 
   const file = join(home, '.config', 'quotient-seal', 'config.json');
   for (const mode of [0o644, 0o640, 0o604, 0o660, 0o620]) {
     await chmod(file, mode);
-    await assert.rejects(loadConfig({ env: {}, home }), (err) => {
-      assert.ok(err instanceof ConfigError);
+    await assert.rejects(loadConfig({ env: {}, home }), (/** @type {Error} */ err) => {
       assert.match(err.message, /chmod 600/);
       assert.ok(!err.message.includes(KEY));
       return true;
@@ -129,11 +126,25 @@ test('a config file others can read is refused, and the message says how to fix 
   await chmod(file, 0o600);
 });
 
+test('a named pipe in the config file’s place is refused, not waited for', {
+  skip: process.platform === 'win32',
+}, async () => {
+  const other = await mkdtemp(join(tmpdir(), 'qs-config-pipe-'));
+  try {
+    const dir = join(other, '.config', 'quotient-seal');
+    await mkdir(dir, { recursive: true });
+    execFileSync('mkfifo', ['-m', '600', join(dir, 'config.json')]);
+    await assert.rejects(loadConfig({ env: {}, home: other }), /not a plain file/);
+  } finally {
+    await rm(other, { recursive: true, force: true });
+  }
+});
+
 test('a broken config file is refused without printing its contents', async () => {
   const file = join(home, '.config', 'quotient-seal', 'config.json');
   await writeFile(file, `{"accessKey": "${KEY}", broken`, { mode: 0o600 });
-  await assert.rejects(loadConfig({ env: {}, home }), (err) => {
-    assert.ok(err instanceof ConfigError);
+  await assert.rejects(loadConfig({ env: {}, home }), (/** @type {Error} */ err) => {
+    assert.match(err.message, /not valid JSON/);
     assert.ok(!err.message.includes(KEY));
     return true;
   });

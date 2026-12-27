@@ -18,6 +18,7 @@ import { lstat, mkdir, open, rename, rm, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
+import { readPrivateFile } from './config.js';
 import { isDid, isKeyIndex } from './keys.js';
 
 export const PINS_FILE = 'known-keys.json';
@@ -48,42 +49,16 @@ const emptyServer = () => ({ keys: record(), userIds: record(), usernames: recor
 
 /**
  * @param {string} dir
- * @param {{ platform?: NodeJS.Platform }} [options]
  * @returns {Promise<Pins>}
  */
-export async function loadPins(dir, { platform = process.platform } = {}) {
+export async function loadPins(dir) {
   const file = join(dir, PINS_FILE);
   const damaged = () =>
     new Error(
       `${file} is damaged. Move it aside to start again; every Mainframe, Owner and person will then count as new.`,
     );
-  /** @type {import('node:fs/promises').FileHandle} */
-  let handle;
-  try {
-    handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-  } catch (err) {
-    const code = /** @type {NodeJS.ErrnoException} */ (err).code;
-    if (code === 'ENOENT') return emptyPins();
-    if (code === 'ELOOP' || code === 'EMLINK') throw new Error(`${file} is a symbolic link. Make it a plain file.`);
-    throw new Error(`Can't read ${file} (${code ?? 'unknown error'}).`);
-  }
-  /** @type {string} */
-  let text;
-  try {
-    const info = await handle.stat();
-    if (!info.isFile()) throw new Error(`${file} is not a plain file.`);
-    if (platform !== 'win32' && (info.mode & 0o077) !== 0) {
-      throw new Error(
-        `${file} can be read or changed by other people on this computer, and it decides which Owner and keys quotient-seal trusts. Fix it with: chmod 600 ${file}`,
-      );
-    }
-    if (platform !== 'win32' && typeof process.getuid === 'function' && info.uid !== process.getuid()) {
-      throw new Error(`${file} belongs to another user. It must be yours.`);
-    }
-    text = await handle.readFile('utf8');
-  } finally {
-    await handle.close();
-  }
+  const text = await readPrivateFile(file, 'it decides which Owner and keys quotient-seal trusts');
+  if (text === null) return emptyPins();
 
   /** @type {any} */
   let parsed;
@@ -188,34 +163,6 @@ async function takeLock(lock) {
   const info = await lstat(lock).catch(() => null);
   if (info && Math.abs(Date.now() - info.mtimeMs) > LOCK_STALE_MS) await rm(lock, { force: true });
   return false;
-}
-
-/**
- * @param {Pins} pins
- * @param {string} serverId
- * @returns {ServerPins | undefined}
- */
-export const serverPins = (pins, serverId) => pins.servers[serverId];
-
-/**
- * The key last used for `did` on this Mainframe.
- * @param {Pins} pins
- * @param {string} serverId
- * @param {string} did
- * @returns {Pin | undefined}
- */
-export function pinFor(pins, serverId, did) {
-  return pins.servers[serverId]?.keys[did.toLowerCase()];
-}
-
-/**
- * What this configured address answered with the first time, if it has been contacted before.
- * @param {Pins} pins
- * @param {string} origin
- * @returns {Anchor | undefined}
- */
-export function anchorFor(pins, origin) {
-  return pins.mainframes[origin];
 }
 
 /**

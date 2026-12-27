@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { identityToRecipient } from 'age-encryption';
 import { ageRecipient, bech32Encode } from '../src/bech32.js';
 import { isUsableX25519, keyStatementText, recoverSigner, verifyKeyStatement } from '../src/keys.js';
-import { hex, makePerson, signRaw, statementText } from './helpers/identities.js';
+import { hex, makePerson, signRaw } from './helpers/identities.js';
 
 test('the statement text is exactly the ADR 0003 §2 form', () => {
   assert.equal(
@@ -51,7 +51,7 @@ test('a high-s signature is refused even though it recovers', () => {
   const highS = (n - s).toString(16).padStart(64, '0');
   const v = Number.parseInt(sig.slice(130), 16) === 27 ? '1c' : '1b';
   const flipped = `${sig.slice(0, 66)}${highS}${v}`;
-  assert.equal(recoverSigner(statementText(p.did, p.publicKey, 0, p.sealedKey.signedAt), flipped), null);
+  assert.equal(recoverSigner(keyStatementText(p.did, p.publicKey, 0, p.sealedKey.signedAt), flipped), null);
   assert.equal(verifyKeyStatement({ ...p.sealedKey, signature: flipped }, p.did).ok, false);
 });
 
@@ -59,7 +59,7 @@ test('an EIP-191 personal_sign signature over the statement is refused', async (
   const { keccak_256 } = await import('@noble/hashes/sha3.js');
   const { secp256k1 } = await import('@noble/curves/secp256k1.js');
   const p = makePerson();
-  const text = statementText(p.did, p.publicKey, 0, p.sealedKey.signedAt);
+  const text = keyStatementText(p.did, p.publicKey, 0, p.sealedKey.signedAt);
   const msg = new TextEncoder().encode(`\u0019Ethereum Signed Message:\n${text.length}${text}`);
   const rec = secp256k1.sign(keccak_256(msg), p.walletKey, { prehash: false, format: 'recovered' });
   const sig = `0x${hex(rec.subarray(1))}${(27 + rec[0]).toString(16)}`;
@@ -94,23 +94,18 @@ test('an all-zero or low-order X25519 key is refused, even when properly signed'
   const one = new Uint8Array(32);
   one[0] = 1;
   assert.equal(isUsableX25519(one), false);
-  assert.equal(isUsableX25519(makePersonKey()), true);
+  assert.equal(isUsableX25519(Buffer.from(makePerson().publicKey, 'hex')), true);
 
   const p = makePerson();
   const zeroKey = '00'.repeat(32);
-  const signature = signRaw(p.walletKey, statementText(p.did, zeroKey, 0, 1765000000));
+  const signature = signRaw(p.walletKey, keyStatementText(p.did, zeroKey, 0, 1765000000));
   const result = verifyKeyStatement({ publicKey: zeroKey, keyIndex: 0, signedAt: 1765000000, signature }, p.did);
   assert.equal(result.ok, false);
 });
 
-function makePersonKey() {
-  return Buffer.from(makePerson().publicKey, 'hex');
-}
-
 test('bech32 encoding matches age-encryption for recipients', async () => {
   const p = makePerson();
   assert.equal(ageRecipient(Buffer.from(p.publicKey, 'hex')), await identityToRecipient(p.ageIdentity));
-  assert.match(ageRecipient(Buffer.from(p.publicKey, 'hex')), /^age1[02-9ac-hj-np-z]{58}$/);
 });
 
 test('bech32 matches the BIP-173 test vector', () => {

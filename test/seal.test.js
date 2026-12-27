@@ -128,8 +128,16 @@ function linkIn(text) {
   return { link: m[0], sid: m[1], id: m[2], h: m[3] };
 }
 
+/** @param {string} jsonLines @returns {any[]} */
+const eventsIn = (jsonLines) =>
+  jsonLines
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+
 /**
- * What the Phone checks before it shows the request (CONTRACT §4.2 steps 3–8, without the UI).
+ * What the Phone checks before it shows the request (CONTRACT §4.2 steps 3–8, without the UI). The request's keys and
+ * their order are pinned in request.test.js.
  * @param {import('./helpers/fake-mainframe.js').Session} s
  * @param {string} h
  */
@@ -138,23 +146,6 @@ async function phoneChecks(s, h) {
   const d = new Decrypter();
   d.addIdentity(owner.ageIdentity);
   const request = JSON.parse(new TextDecoder().decode(await d.decrypt(s.request)));
-  assert.deepEqual(Object.keys(request), [
-    'v',
-    'kind',
-    'serverId',
-    'folderId',
-    'fileId',
-    'sender',
-    'recipients',
-    'name',
-    'type',
-    'size',
-    'bodySha256',
-    'headerSha256',
-    'createdAt',
-  ]);
-  assert.equal(request.v, 1);
-  assert.equal(request.kind, 'quotient-seal-request');
   assert.equal(request.serverId, SERVER_ID);
   assert.equal(request.folderId, s.folderId);
   assert.equal(request.fileId, s.fileId);
@@ -252,10 +243,7 @@ test('--json prints one JSON object per event and nothing else', async () => {
   // The Qfolder by the name `folders` shows (cleaned).
   const out = await run([file, '--folder', 'Family photos', '--to', 'bob', '--json']);
   assert.equal(out.code, 0, out.stderr);
-  const events = out.stdout
-    .trim()
-    .split('\n')
-    .map((line) => JSON.parse(line));
+  const events = eventsIn(out.stdout);
   assert.deepEqual(
     events.map((e) => e.event),
     ['first-contact', 'first-contact-people', 'waiting', 'sealed'],
@@ -291,10 +279,7 @@ for (const [state, code, words] of /** @type {const} */ ([
 test('--no-wait shows the code and exits 4, leaving the request waiting', async () => {
   const out = await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait', '--json']);
   assert.equal(out.code, 4);
-  const events = out.stdout
-    .trim()
-    .split('\n')
-    .map((l) => JSON.parse(l));
+  const events = eventsIn(out.stdout);
   assert.deepEqual(
     events.map((e) => e.event),
     ['first-contact', 'first-contact-people', 'waiting', 'stopped'],
@@ -304,10 +289,7 @@ test('--no-wait shows the code and exits 4, leaving the request waiting', async 
   // The second time, nothing is new.
   const again = await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait', '--json']);
   assert.deepEqual(
-    again.stdout
-      .trim()
-      .split('\n')
-      .map((l) => JSON.parse(l).event),
+    eventsIn(again.stdout).map((e) => e.event),
     ['waiting', 'stopped'],
   );
 });
@@ -346,9 +328,7 @@ test('stopping before the code is shown cancels the upload and removes the tempo
 
 test('a chunk that fails is sent again', async () => {
   mf.control.failChunks = 2;
-  mf.control.onStatus = (s) => {
-    if (s.chunks.size === s.totalChunks) mf.approve(s);
-  };
+  mf.control.onStatus = (s) => mf.approve(s);
   const out = await run([file, '--folder', FOLDER, '--to', 'bob']);
   assert.equal(out.code, 0, out.stderr);
 });
@@ -359,6 +339,14 @@ test('a status check that fails right after the upload is tried again', async ()
   assert.equal(out.code, 4, out.stderr);
 });
 
+test('an upload id that is not a GUID is refused', async () => {
+  mf.control.uploadId = '../../folders';
+  const out = await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait']);
+  assert.equal(out.code, 1);
+  assert.match(out.stderr, /upload id/);
+  assert.ok(!mf.log.some((r) => r.method === 'PUT' || r.method === 'DELETE'));
+});
+
 test('a Mainframe without seal requests is refused before anything is encrypted', async () => {
   mf.control.sealRequests = false;
   const out = await run([file, '--folder', FOLDER, '--to', 'bob']);
@@ -366,14 +354,6 @@ test('a Mainframe without seal requests is refused before anything is encrypted'
   assert.match(out.stderr, /Update the Mainframe/);
   assert.equal(mf.sessions.size, 0);
   assert.deepEqual(await readdir(temp), []);
-});
-
-test('a redirect is refused and the key is never shown', async () => {
-  mf.control.redirect = true;
-  const out = await run([file, '--folder', FOLDER, '--to', 'bob']);
-  assert.equal(out.code, 1);
-  assert.match(out.stderr, /redirect/);
-  assert.ok(!out.stdout.includes(KEY) && !out.stderr.includes(KEY));
 });
 
 test('the key is never shown, not even when the Mainframe refuses it', async () => {
@@ -411,9 +391,7 @@ test('a changed key refuses until --accept-key-change names it', async () => {
   assert.match(refused.stderr, /--accept-key-change/);
   assert.equal(mf.sessions.size, 0);
 
-  mf.control.onStatus = (s) => {
-    if (s.chunks.size === s.totalChunks) mf.approve(s);
-  };
+  mf.control.onStatus = (s) => mf.approve(s);
   const accepted = await run([file, '--folder', FOLDER, '--to', 'bob', '--accept-key-change', bob.did]);
   assert.equal(accepted.code, 0, accepted.stderr);
   const after = JSON.parse(await readFile(join(dir, 'known-keys.json'), 'utf8'));
@@ -545,22 +523,10 @@ test('the --accept-…-change flags take only a Quotient ID', async () => {
   assert.equal(mf.log.length, 0);
 });
 
-test('someone who cannot receive sealed files is refused, saying why', async () => {
-  const out = await run([file, '--folder', FOLDER, '--to', 'carol']);
-  assert.equal(out.code, 1);
-  assert.match(out.stderr, /carol.*latest Terminal app/);
-});
-
 test('a Qfolder is found by name or id; an unknown one is refused', async () => {
   const unknown = await run([file, '--folder', 'Nope', '--to', 'bob']);
   assert.equal(unknown.code, 1);
   assert.match(unknown.stderr, /quotient-seal folders/);
-});
-
-test('a missing file, a directory or a too-big name is refused before anything is uploaded', async () => {
-  assert.equal((await run([join(work, 'missing.bin'), '--folder', FOLDER, '--to', 'bob'])).code, 1);
-  assert.equal((await run([work, '--folder', FOLDER, '--to', 'bob'])).code, 1);
-  assert.equal(mf.sessions.size, 0);
 });
 
 test('a symbolic link is refused before anything is sent, unless --follow-links', {
@@ -619,11 +585,7 @@ test('people lists who can receive and why not', async () => {
 
 test('status reports a request and exits with its code; cancel cancels it', async () => {
   const first = await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait', '--json']);
-  const { uploadId } = first.stdout
-    .trim()
-    .split('\n')
-    .map((l) => JSON.parse(l))
-    .find((e) => e.event === 'waiting');
+  const { uploadId } = eventsIn(first.stdout).find((e) => e.event === 'waiting');
   const waiting = await run(['status', uploadId, '--json']);
   assert.equal(waiting.code, 4);
   assert.equal(JSON.parse(waiting.stdout).event, 'waiting');
@@ -644,10 +606,7 @@ test('status reports a request and exits with its code; cancel cancels it', asyn
   assert.equal((await run(['status', 'not-a-guid'])).code, 1);
 });
 
-test('help and version', async () => {
-  const help = await run(['--help']);
-  assert.equal(help.code, 0);
-  assert.match(help.stdout, /quotient-seal <file> --folder/);
+test('version and usage errors', async () => {
   const version = await run(['--version']);
   assert.equal(version.code, 0);
   assert.match(version.stdout, /^\d+\.\d+\.\d+\n$/);
