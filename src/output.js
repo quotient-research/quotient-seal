@@ -14,7 +14,6 @@ const safe = (text) => text.split('\n').map(clean).join('\n');
  */
 export function createOutput({ json, stdout, stderr }) {
   return {
-    json,
     /** Progress and notes for a person (stderr). Silent with --json. @param {string} text */
     note(text) {
       if (!json) stderr.write(`${safe(text)}\n`);

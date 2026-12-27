@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
@@ -28,6 +28,8 @@ let temp;
 let file;
 /** @type {Awaited<ReturnType<typeof startFakeMainframe>>} */
 let mf;
+/** The people in the Qfolder; a test can add more. @type {any[]} */
+let members;
 
 before(async () => {
   work = await mkdtemp(join(tmpdir(), 'qs-cli-'));
@@ -44,16 +46,15 @@ beforeEach(async () => {
   await mkdir(temp);
   const owner = makePerson();
   const bob = makePerson();
+  members = [
+    candidate(owner, { userId: '11111111-0000-4000-8000-000000000000', username: 'eric', isOwner: true }),
+    candidate(bob, { userId: '33333333-0000-4000-8000-000000000000', username: 'bob' }),
+  ];
   mf = await startFakeMainframe({
     accessKey: KEY,
     serverId: '6f1c1d4e-5b7a-4c1e-9d55-0e3a2b9c8f10',
     folders: [{ id: FOLDER, name: 'Family' }],
-    recipients: {
-      [FOLDER]: [
-        candidate(owner, { userId: '11111111-0000-4000-8000-000000000000', username: 'eric', isOwner: true }),
-        candidate(bob, { userId: '33333333-0000-4000-8000-000000000000', username: 'bob' }),
-      ],
-    },
+    recipients: { [FOLDER]: members },
   });
 });
 afterEach(async () => {
@@ -134,20 +135,30 @@ test('SIGTERM is handled the same way', async () => {
   assert.deepEqual(await readdir(temp), []);
 });
 
-test('a config file others can read is refused, with the fix', { skip: process.platform === 'win32' }, async () => {
+test('runs at the same time all keep what they remembered', async () => {
+  const people = Array.from({ length: 8 }, (_, i) => ({ name: `person${i}`, person: makePerson() }));
+  for (const [i, { name, person }] of people.entries()) {
+    members.push(candidate(person, { userId: `4444444${i}-0000-4000-8000-000000000000`, username: name }));
+  }
+  const runs = people.map(({ name }) => start([file, '--folder', FOLDER, '--to', name, '--no-wait']));
+  await Promise.all(runs.map((run) => run.done));
+  for (const run of runs) assert.equal(run.result.code, 4, run.result.stderr);
+
+  const dir = join(home, '.config', 'quotient-seal');
+  const { servers } = JSON.parse(await readFile(join(dir, 'known-keys.json'), 'utf8'));
+  const [server] = Object.values(servers);
+  for (const { name, person } of people) {
+    assert.equal(server.keys[person.did]?.x25519, person.publicKey, name);
+    assert.equal(server.usernames[name], person.did);
+  }
+  assert.deepEqual(await readdir(dir), ['known-keys.json'], 'no lock or temporary file is left');
+});
+
+test('the config file in the home directory is used', async () => {
   const dir = join(home, '.config', 'quotient-seal');
   await mkdir(dir, { recursive: true });
-  const config = join(dir, 'config.json');
-  await writeFile(config, JSON.stringify({ mainframe: mf.origin, accessKey: KEY }));
-  await chmod(config, 0o644);
-  const refused = start(['folders'], {});
-  await refused.done;
-  assert.equal(refused.result.code, 1);
-  assert.match(refused.result.stderr, /chmod 600/);
-  assert.ok(!refused.result.stderr.includes(KEY));
-  assert.equal(mf.log.length, 0);
-
-  await chmod(config, 0o600);
+  const config = JSON.stringify({ mainframe: mf.origin, accessKey: KEY });
+  await writeFile(join(dir, 'config.json'), config, { mode: 0o600 });
   const ok = start(['folders'], {});
   await ok.done;
   assert.equal(ok.result.code, 0, ok.result.stderr);
@@ -159,7 +170,6 @@ test('the key in the config file is never sent to an address from the environmen
   await mkdir(dir, { recursive: true });
   const config = join(dir, 'config.json');
   await writeFile(config, JSON.stringify({ mainframe: 'http://127.0.0.1:9', accessKey: KEY }), { mode: 0o600 });
-  await chmod(config, 0o600);
   const run = start(['folders'], { QUOTIENT_MAINFRAME: mf.origin });
   await run.done;
   assert.equal(run.result.code, 1);

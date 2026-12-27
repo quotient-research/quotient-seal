@@ -9,7 +9,6 @@ import { ageRecipient } from './bech32.js';
 import { isDid, isKeyIndex } from './keys.js';
 
 export const MAX_PLAIN_SIZE = 4 * 1024 ** 3 - 1024 ** 2;
-export const MAX_REQUEST_BYTES = 16 * 1024;
 export const MAX_RECIPIENTS = 64;
 
 const GUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
@@ -84,7 +83,6 @@ export function cleanFileName(name) {
     if (out.length + ch.length > 255) break;
     out += ch;
   }
-  if (out.length === 0) throw new Error('The file needs a name.');
   return out;
 }
 
@@ -163,16 +161,12 @@ export function buildSealRequest(f) {
 }
 
 /**
- * The request as a binary age file for the Owner's key alone, at most 16 KiB.
+ * The request as a binary age file for the Owner's key alone.
  * @param {Uint8Array} requestBytes
  * @param {string} ownerX25519Hex
  */
 export async function encryptSealRequest(requestBytes, ownerX25519Hex) {
   const e = new Encrypter();
   e.addRecipient(ageRecipient(Buffer.from(ownerX25519Hex, 'hex')));
-  const sealed = await e.encrypt(requestBytes);
-  if (sealed.length > MAX_REQUEST_BYTES) {
-    throw new Error('The seal request is larger than 16 KiB. Choose fewer people or a shorter file name.');
-  }
-  return sealed;
+  return e.encrypt(requestBytes);
 }

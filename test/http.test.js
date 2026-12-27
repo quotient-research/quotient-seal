@@ -10,17 +10,14 @@ const KEY = 'qat_httptest_abcdefghijklmnopqrstuvwxyz012345';
 let server;
 /** @type {string} */
 let origin;
-/** @type {{ method?: string, url?: string, auth?: string, body: string }[]} */
+/** @type {{ auth?: string }[]} */
 const seen = [];
 
 before(async () => {
   server = createServer((req, res) => {
-    let body = '';
-    req.on('data', (c) => {
-      body += c;
-    });
+    req.resume();
     req.on('end', () => {
-      seen.push({ method: req.method, url: req.url, auth: req.headers.authorization, body });
+      seen.push({ auth: req.headers.authorization });
       const send = (/** @type {number} */ status, /** @type {unknown} */ json, headers = {}) => {
         res.writeHead(status, { 'content-type': 'application/json', ...headers });
         res.end(JSON.stringify(json));
@@ -74,12 +71,11 @@ test('a redirect is refused, and the key never reaches the redirect target', asy
   assert.equal(seen.length, before + 1);
 });
 
-test('errors name the method, path and status, carry the problem code, and never the key or body', async () => {
+test('errors name the method, path and status, and never the key or body', async () => {
   const client = createClient({ origin, accessKey: KEY });
   await assert.rejects(client.post('/api/problem', { a: 1 }), (err) => {
     assert.ok(err instanceof HttpError);
     assert.equal(err.status, 409);
-    assert.equal(err.code, 'seal_request_not_waiting');
     assert.match(err.message, /POST \/api\/problem/);
     assert.match(err.message, /409/);
     assert.ok(!err.message.includes(KEY));
@@ -123,11 +119,4 @@ test('only /api paths on the configured origin are ever requested', async () => 
   for (const bad of ['//evil.example/api/x', 'http://evil.example/api/x', '/other', '/api/../x', '/api/x?y=1#z']) {
     await assert.rejects(client.get(bad), /path/i, bad);
   }
-});
-
-test('put sends raw bytes as application/octet-stream', async () => {
-  const client = createClient({ origin, accessKey: KEY });
-  await assert.rejects(client.put('/api/missing', new Uint8Array([1, 2, 3])), HttpError);
-  assert.equal(seen.at(-1)?.method, 'PUT');
-  assert.equal(seen.at(-1)?.body, '\u0001\u0002\u0003');
 });

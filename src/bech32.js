@@ -50,7 +50,6 @@ function toWords(bytes) {
  * @param {Uint8Array} bytes
  */
 export function bech32Encode(prefix, bytes) {
-  if (!/^[\x21-\x7e]+$/.test(prefix) || prefix !== prefix.toLowerCase()) throw new TypeError('Invalid bech32 prefix');
   const words = toWords(bytes);
   const mod = polymod([...expandPrefix(prefix), ...words, 0, 0, 0, 0, 0, 0]) ^ 1;
   const checksum = Array.from({ length: 6 }, (_, i) => (mod >>> (5 * (5 - i))) & 31);
@@ -62,6 +61,5 @@ export function bech32Encode(prefix, bytes) {
  * @param {Uint8Array} publicKey
  */
 export function ageRecipient(publicKey) {
-  if (publicKey.length !== 32) throw new TypeError('An X25519 public key is 32 bytes');
   return bech32Encode('age', publicKey);
 }

@@ -8,6 +8,7 @@ import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { keccak_256 } from '@noble/hashes/sha3.js';
 import { bech32Encode } from '../../src/bech32.js';
+import { keyStatementText } from '../../src/keys.js';
 
 /** @param {Uint8Array} bytes */
 export const hex = (bytes) => Buffer.from(bytes).toString('hex');
@@ -28,43 +29,24 @@ export function signRaw(secretKey, text) {
 }
 
 /**
- * @param {string} did
- * @param {string} publicKeyHex
- * @param {number} index
- * @param {number} signedAt
- */
-export function statementText(did, publicKeyHex, index, signedAt) {
-  return [
-    'quotient-sealed-key:v1',
-    `did:${did.toLowerCase()}`,
-    `x25519:${publicKeyHex.toLowerCase()}`,
-    `index:${index}`,
-    `signedAt:${signedAt}`,
-  ].join('\n');
-}
-
-/**
  * A person: a DID, an X25519 identity usable with age-encryption and the age CLI, and a signed key statement.
- * @param {{ index?: number, signedAt?: number }} [options]
  */
-export function makePerson(options = {}) {
+export function makePerson() {
   const walletKey = secp256k1.utils.randomSecretKey();
   const uncompressed = secp256k1.getPublicKey(walletKey, false);
   const did = `0x${hex(keccak_256(uncompressed.subarray(1)).subarray(12))}`;
   const x25519Secret = new Uint8Array(randomBytes(32));
   const x25519Public = x25519.getPublicKey(x25519Secret);
   const publicKey = hex(x25519Public);
-  const index = options.index ?? 0;
-  const signedAt = options.signedAt ?? 1765000000;
-  const signature = signRaw(walletKey, statementText(did, publicKey, index, signedAt));
+  const signedAt = 1765000000;
+  const signature = signRaw(walletKey, keyStatementText(did, publicKey, 0, signedAt));
   return {
     did,
     walletKey,
-    x25519Secret,
     publicKey,
     /** age identity string (AGE-SECRET-KEY-1…) for the age CLI and age-encryption's Decrypter. */
     ageIdentity: bech32Encode('age-secret-key-', x25519Secret).toUpperCase(),
-    sealedKey: { publicKey, keyIndex: index, signedAt, signature },
+    sealedKey: { publicKey, keyIndex: 0, signedAt, signature },
   };
 }
 
@@ -79,8 +61,6 @@ export function candidate(person, fields) {
     username: fields.username,
     // The mainframe stores DIDs in checksum case; the tool must compare them case-insensitively.
     did: person.did.toUpperCase().replace('0X', '0x'),
-    avatarUrl: null,
-    isHost: false,
     isOwner: fields.isOwner ?? false,
     eligible: fields.eligible ?? true,
     ineligibleReason: fields.ineligibleReason ?? null,

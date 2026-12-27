@@ -14,11 +14,16 @@
 // can write it can make the tool trust another Owner.
 
 import { constants } from 'node:fs';
-import { mkdir, open, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, rename, rm, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
+import { readPrivateFile } from './config.js';
 import { isDid, isKeyIndex } from './keys.js';
 
 export const PINS_FILE = 'known-keys.json';
+/** The lock is held for milliseconds, so one this old was left by a run that was killed. */
+const LOCK_STALE_MS = 30_000;
 
 /** @typedef {{ x25519: string, index: number }} Pin */
 /** @typedef {{ serverId: string, owner: string }} Anchor */
@@ -44,42 +49,16 @@ const emptyServer = () => ({ keys: record(), userIds: record(), usernames: recor
 
 /**
  * @param {string} dir
- * @param {{ platform?: NodeJS.Platform }} [options]
  * @returns {Promise<Pins>}
  */
-export async function loadPins(dir, { platform = process.platform } = {}) {
+export async function loadPins(dir) {
   const file = join(dir, PINS_FILE);
   const damaged = () =>
     new Error(
       `${file} is damaged. Move it aside to start again; every Mainframe, Owner and person will then count as new.`,
     );
-  /** @type {import('node:fs/promises').FileHandle} */
-  let handle;
-  try {
-    handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-  } catch (err) {
-    const code = /** @type {NodeJS.ErrnoException} */ (err).code;
-    if (code === 'ENOENT') return emptyPins();
-    if (code === 'ELOOP' || code === 'EMLINK') throw new Error(`${file} is a symbolic link. Make it a plain file.`);
-    throw new Error(`Can't read ${file} (${code ?? 'unknown error'}).`);
-  }
-  /** @type {string} */
-  let text;
-  try {
-    const info = await handle.stat();
-    if (!info.isFile()) throw new Error(`${file} is not a plain file.`);
-    if (platform !== 'win32' && (info.mode & 0o077) !== 0) {
-      throw new Error(
-        `${file} can be read or changed by other people on this computer, and it decides which Owner and keys quotient-seal trusts. Fix it with: chmod 600 ${file}`,
-      );
-    }
-    if (platform !== 'win32' && typeof process.getuid === 'function' && info.uid !== process.getuid()) {
-      throw new Error(`${file} belongs to another user. It must be yours.`);
-    }
-    text = await handle.readFile('utf8');
-  } finally {
-    await handle.close();
-  }
+  const text = await readPrivateFile(file, 'it decides which Owner and keys quotient-seal trusts');
+  if (text === null) return emptyPins();
 
   /** @type {any} */
   let parsed;
@@ -150,31 +129,40 @@ export async function savePins(dir, pins) {
 }
 
 /**
- * @param {Pins} pins
- * @param {string} serverId
- * @returns {ServerPins | undefined}
+ * Loads the pins, lets `change` read and edit them, and saves what it changed. A lock file keeps other runs out
+ * meanwhile, so runs at the same time never undo what another recorded. Nothing is saved when `change` throws.
+ * @template T
+ * @param {string} dir
+ * @param {(pins: Pins) => T} change
+ * @returns {Promise<T>}
  */
-export const serverPins = (pins, serverId) => pins.servers[serverId];
-
-/**
- * The key last used for `did` on this Mainframe.
- * @param {Pins} pins
- * @param {string} serverId
- * @param {string} did
- * @returns {Pin | undefined}
- */
-export function pinFor(pins, serverId, did) {
-  return pins.servers[serverId]?.keys[did.toLowerCase()];
+export async function updatePins(dir, change) {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const lock = join(dir, `${PINS_FILE}.lock`);
+  while (!(await takeLock(lock))) await sleep(20);
+  try {
+    const pins = await loadPins(dir);
+    const before = JSON.stringify(pins);
+    const result = change(pins);
+    if (JSON.stringify(pins) !== before) await savePins(dir, pins);
+    return result;
+  } finally {
+    await rm(lock, { force: true });
+  }
 }
 
-/**
- * What this configured address answered with the first time, if it has been contacted before.
- * @param {Pins} pins
- * @param {string} origin
- * @returns {Anchor | undefined}
- */
-export function anchorFor(pins, origin) {
-  return pins.mainframes[origin];
+/** @param {string} lock */
+async function takeLock(lock) {
+  try {
+    await (await open(lock, 'wx', 0o600)).close();
+    return true;
+  } catch (err) {
+    const code = /** @type {NodeJS.ErrnoException} */ (err).code;
+    if (code !== 'EEXIST') throw new Error(`Can't write ${lock} (${code ?? 'unknown error'}).`);
+  }
+  const info = await lstat(lock).catch(() => null);
+  if (info && Math.abs(Date.now() - info.mtimeMs) > LOCK_STALE_MS) await rm(lock, { force: true });
+  return false;
 }
 
 /**
@@ -211,5 +199,35 @@ export function pinPeople(pins, serverId, people) {
   for (const p of people) {
     if (p.userId) server.userIds[p.userId] = p.did.toLowerCase();
     if (p.username) server.usernames[p.username] = p.did.toLowerCase();
+  }
+}
+
+/**
+ * Refuses when another run recorded something else for this address or these people since `seen` was loaded. This run
+ * checked them against `seen`, so it must neither seal for them now nor write over what the other run recorded.
+ * @param {Pins} pins
+ * @param {Pins} seen
+ * @param {string} origin
+ * @param {string} serverId
+ * @param {{ userId: string, username: string, did: string, x25519: string, index: number }[]} recipients
+ */
+export function refuseChanged(pins, seen, origin, serverId, recipients) {
+  const now = pins.servers[serverId] ?? emptyServer();
+  const before = seen.servers[serverId] ?? emptyServer();
+  const entries = [
+    [pins.mainframes[origin], seen.mainframes[origin]],
+    ...recipients.flatMap((r) => [
+      [now.keys[r.did], before.keys[r.did], { x25519: r.x25519, index: r.index }],
+      [now.userIds[r.userId], before.userIds[r.userId], r.did],
+      [now.usernames[r.username], before.usernames[r.username], r.did],
+    ]),
+  ];
+  for (const [known, ...fine] of entries) {
+    if (known !== undefined && !fine.some((value) => isDeepStrictEqual(value, known))) {
+      throw new Error(
+        'While this file was uploading, another run of quotient-seal remembered a different Owner, Quotient ID or key ' +
+          'for someone it is for. Nothing was sealed. Run it again, so they are checked once more.',
+      );
+    }
   }
 }

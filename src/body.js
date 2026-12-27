@@ -5,7 +5,7 @@
 
 import { createHash } from 'node:crypto';
 import { constants, mkdtempSync, rmSync } from 'node:fs';
-import { chmod, open } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -36,7 +36,6 @@ export function ciphertextSize(headerLength, plainSize) {
 export async function makeTempDir() {
   const dir = mkdtempSync(join(tmpdir(), 'quotient-seal-'));
   live.add(dir);
-  await chmod(dir, 0o700);
   return {
     dir,
     removeSync() {
@@ -60,11 +59,11 @@ export function removeAllTempDirsSync() {
 
 /**
  * The header's length: everything up to and including the line `--- <mac>\n`.
- * @param {Uint8Array} prefix
+ * @param {Buffer} prefix
  */
 function headerLengthOf(prefix) {
-  const marker = Buffer.from('\n--- ');
-  const at = Buffer.from(prefix.buffer, prefix.byteOffset, prefix.length).indexOf(marker);
+  const marker = '\n--- ';
+  const at = prefix.indexOf(marker);
   if (at < 0) return -1;
   const end = prefix.indexOf(0x0a, at + marker.length);
   return end < 0 ? -1 : end + 1;

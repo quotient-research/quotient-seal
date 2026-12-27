@@ -13,22 +13,17 @@ let interrupts = 0;
 /** @param {NodeJS.Signals} signal */
 function onSignal(signal) {
   interrupts++;
-  if (interrupts > 1) {
-    removeAllTempDirsSync();
-    process.exit(signal === 'SIGINT' ? 130 : 1);
-  }
+  if (interrupts > 1) process.exit(signal === 'SIGINT' ? 130 : 1);
   controller.abort();
 }
 
 process.on('exit', removeAllTempDirsSync);
 for (const signal of /** @type {NodeJS.Signals[]} */ (['SIGINT', 'SIGTERM', 'SIGHUP'])) process.on(signal, onSignal);
 
-const code = await main(process.argv.slice(2), {
+process.exitCode = await main(process.argv.slice(2), {
   env: process.env,
   home: homedir(),
   stdout: process.stdout,
   stderr: process.stderr,
   signal: controller.signal,
 });
-removeAllTempDirsSync();
-process.exitCode = code;

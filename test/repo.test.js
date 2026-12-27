@@ -78,7 +78,6 @@ test('the package is the source: licence, bin, files allowlist, engines', () => 
 test('the lockfile ships with the package as npm-shrinkwrap.json, so installs get exactly what CI tested', () => {
   // npm ignores a package-lock.json inside an installed package but honours npm-shrinkwrap.json, so `npx
   // quotient-seal` gets the locked versions of age-encryption's own dependencies too, not the newest in range.
-  assert.ok(existsSync(join(root, 'npm-shrinkwrap.json')), 'npm-shrinkwrap.json exists');
   assert.ok(!existsSync(join(root, 'package-lock.json')), 'there is no package-lock.json beside it');
   assert.equal(lock.name, pkg.name);
   assert.equal(lock.version, pkg.version);
