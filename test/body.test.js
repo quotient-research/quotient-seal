@@ -130,7 +130,7 @@ test('a disk that takes only part of the encrypted file stops the sealing', {
   const temp = await makeTempDir();
   const script = `
     import { encryptBody, openInput } from ${JSON.stringify(new URL('../src/body.js', import.meta.url).href)};
-    const [source, dest, recipient] = process.argv.slice(1);
+    const { SOURCE: source, DEST: dest, RECIPIENT: recipient } = process.env;
     const input = await openInput(source);
     await encryptBody({ source: input.handle, dest, expectedSize: input.size, recipients: [recipient] });
     console.log('encrypted');`;
@@ -138,15 +138,16 @@ test('a disk that takes only part of the encrypted file stops the sealing', {
     // A file size limit cuts a write short the way a full disk does. In sh, ulimit -f counts blocks of 512 bytes
     // (1024 in some shells), so the limit is under 50,000 bytes either way.
     await assert.rejects(
-      promisify(execFile)('sh', [
-        '-c',
-        'ulimit -f 40 && exec "$0" --input-type=module -e "$@"',
-        process.execPath,
-        script,
-        source,
-        join(temp.dir, 'body.age'),
-        makePerson().publicKey,
-      ]),
+      promisify(execFile)('sh', ['-c', 'ulimit -f 40 && exec "$NODE" --input-type=module -e "$SCRIPT"'], {
+        env: {
+          ...process.env,
+          NODE: process.execPath,
+          SCRIPT: script,
+          SOURCE: source,
+          DEST: join(temp.dir, 'body.age'),
+          RECIPIENT: makePerson().publicKey,
+        },
+      }),
       /EFBIG/,
     );
   } finally {
