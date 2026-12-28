@@ -101,6 +101,10 @@ export function createClient({ origin, accessKey, timeoutMs = 30_000, fetch: fet
       if (err instanceof RangeError) {
         throw new HttpError(`${what}: the Mainframe's answer was too large.`, res.status);
       }
+      // The connection dropped or timed out half way: no answer, so no status, and callers may try again.
+      if (res.ok && !(err instanceof SyntaxError)) {
+        throw new HttpError(`${what} failed: ${describeFailure(err, options.signal)}`);
+      }
       parsed = undefined;
     }
 

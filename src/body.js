@@ -148,7 +148,8 @@ export async function encryptBody({ source, dest, expectedSize, recipients, sign
         headerLength = headerLengthOf(prefix);
       }
       hash.update(chunk);
-      await output.write(chunk);
+      // Not write(), which can store only part of the chunk and say so without an error.
+      await output.writeFile(chunk);
       size += chunk.length;
     }
     await output.sync();

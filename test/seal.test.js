@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -342,6 +342,29 @@ test('a status check that fails right after the upload is tried again', async ()
 test('an upload id that is not a GUID is refused', async () => {
   mf.control.uploadId = '../../folders';
   const out = await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait']);
+test('a connection that drops in the middle of an answer ends neither the upload nor the wait', async () => {
+  mf.control.dropStatus = 2;
+  mf.control.onStatus = (s, polls) => {
+    if (polls === 1) mf.control.dropStatus = 2;
+    else mf.approve(s);
+  };
+  const out = await run([file, '--folder', FOLDER, '--to', 'bob']);
+  assert.equal(out.code, 0, out.stderr);
+});
+
+test('a temporary encrypted copy that lost its end is not uploaded', async () => {
+  mf.control.onChunk = () => {
+    const [dir] = readdirSync(temp);
+    truncateSync(join(temp, dir, 'body.age'), 100_000);
+  };
+  const out = await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait']);
+  assert.equal(out.code, 1);
+  assert.match(out.stderr, /temporary encrypted copy/);
+  assert.doesNotMatch(out.stdout, /quotient:\/\/seal/);
+  const [session] = mf.sessions.values();
+  assert.equal(session.state, 'failed', 'the upload was cancelled');
+});
+
   assert.equal(out.code, 1);
   assert.match(out.stderr, /upload id/);
   assert.ok(!mf.log.some((r) => r.method === 'PUT' || r.method === 'DELETE'));

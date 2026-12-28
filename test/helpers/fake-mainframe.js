@@ -35,6 +35,8 @@ export async function startFakeMainframe(options) {
     /** Answer uploads/init with this instead of the real upload id. */
     /** @type {string | null} */
     uploadId: null,
+    /** Drop the connection half way through this many status answers. */
+    dropStatus: 0,
     /** Called on every status poll, to play the Phone. */
     /** @type {((session: Session, polls: number) => void) | null} */
     onStatus: null,
@@ -169,6 +171,11 @@ export async function startFakeMainframe(options) {
           resultFileId: s.resultFileId,
           sealRequest: { state: s.state },
         });
+        if (control.dropStatus > 0) {
+          control.dropStatus--;
+          res.writeHead(200, { 'content-type': 'application/json', 'content-length': '100' });
+          return res.write('{"success":true,', () => res.destroy());
+        }
       }
 
       m = url.match(/^\/api\/uploads\/([^/]+)$/);
