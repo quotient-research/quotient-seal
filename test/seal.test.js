@@ -233,7 +233,10 @@ test('seals a file: the Phone finds exactly what it checks, and the tool reports
   assert.ok(out.stderr.indexOf('First time sealing') < out.stderr.indexOf('Encrypting'));
   assert.ok(out.stderr.includes(alice.did) && out.stderr.includes(bob.did));
   // The key went only in the Authorization header, and only to the fake mainframe.
-  assert.ok(mf.log.every((r) => !r.url.includes(KEY)));
+  for (const r of mf.log) {
+    assert.equal(r.authorization, `Bearer ${KEY}`);
+    assert.ok(!r.url.includes(KEY) && !r.rest.includes(KEY), `${r.method} ${r.url} has the key outside its header`);
+  }
 });
 
 test('--json prints one JSON object per event and nothing else', async () => {
@@ -339,9 +342,6 @@ test('a status check that fails right after the upload is tried again', async ()
   assert.equal(out.code, 4, out.stderr);
 });
 
-test('an upload id that is not a GUID is refused', async () => {
-  mf.control.uploadId = '../../folders';
-  const out = await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait']);
 test('a connection that drops in the middle of an answer ends neither the upload nor the wait', async () => {
   mf.control.dropStatus = 2;
   mf.control.onStatus = (s, polls) => {
@@ -365,6 +365,9 @@ test('a temporary encrypted copy that lost its end is not uploaded', async () =>
   assert.equal(session.state, 'failed', 'the upload was cancelled');
 });
 
+test('an upload id that is not a GUID is refused', async () => {
+  mf.control.uploadId = '../../folders';
+  const out = await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait']);
   assert.equal(out.code, 1);
   assert.match(out.stderr, /upload id/);
   assert.ok(!mf.log.some((r) => r.method === 'PUT' || r.method === 'DELETE'));

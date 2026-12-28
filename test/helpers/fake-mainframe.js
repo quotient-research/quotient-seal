@@ -24,7 +24,10 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export async function startFakeMainframe(options) {
   /** @type {Map<string, Session>} */
   const sessions = new Map();
-  /** @type {{ method: string, url: string, authorization: string | undefined }[]} */
+  /**
+   * Every request: `rest` is its other headers and its body, where the access key must never be.
+   * @type {{ method: string, url: string, authorization: string | undefined, rest: string }[]}
+   */
   const log = [];
   const control = {
     sealRequests: true,
@@ -32,11 +35,11 @@ export async function startFakeMainframe(options) {
     failChunks: 0,
     /** Fail this many status checks with 503 before answering them. */
     failStatus: 0,
+    /** Drop the connection half way through this many status answers. */
+    dropStatus: 0,
     /** Answer uploads/init with this instead of the real upload id. */
     /** @type {string | null} */
     uploadId: null,
-    /** Drop the connection half way through this many status answers. */
-    dropStatus: 0,
     /** Called on every status poll, to play the Phone. */
     /** @type {((session: Session, polls: number) => void) | null} */
     onStatus: null,
@@ -54,8 +57,14 @@ export async function startFakeMainframe(options) {
     req.on('data', (c) => parts.push(c));
     req.on('end', () => {
       const url = req.url ?? '';
-      log.push({ method: req.method ?? '', url, authorization: req.headers.authorization });
       const body = Buffer.concat(parts);
+      const { authorization, ...headers } = req.headers;
+      log.push({
+        method: req.method ?? '',
+        url,
+        authorization,
+        rest: JSON.stringify(headers) + body.toString('latin1'),
+      });
       const ok = (/** @type {unknown} */ data) => json(200, { success: true, statusCode: 200, data });
       /** @param {number} status @param {string} detail */
       const problem = (status, detail) => json(status, { type: 'about:blank', status, detail });
@@ -162,6 +171,11 @@ export async function startFakeMainframe(options) {
           control.failStatus--;
           return problem(503, 'busy');
         }
+        if (control.dropStatus > 0) {
+          control.dropStatus--;
+          res.writeHead(200, { 'content-type': 'application/json', 'content-length': '100' });
+          return res.write('{"success":true,', () => res.destroy());
+        }
         control.statusPolls++;
         control.onStatus?.(s, control.statusPolls);
         const missing = [];
@@ -171,11 +185,6 @@ export async function startFakeMainframe(options) {
           resultFileId: s.resultFileId,
           sealRequest: { state: s.state },
         });
-        if (control.dropStatus > 0) {
-          control.dropStatus--;
-          res.writeHead(200, { 'content-type': 'application/json', 'content-length': '100' });
-          return res.write('{"success":true,', () => res.destroy());
-        }
       }
 
       m = url.match(/^\/api\/uploads\/([^/]+)$/);
