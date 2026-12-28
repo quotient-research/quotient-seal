@@ -94,7 +94,7 @@ quotient-seal cancel <uploadId>             cancel a seal request that is waitin
 ```
 
 - `--folder`: the Qfolder's id, or its name exactly as `quotient-seal folders` shows it.
-- `--to`: a person's exact name, or their Quotient ID (`0x…`). If two people share a name, the tool refuses and lists their Quotient IDs. The Owner is always included; name at least one other person. At most 64 people in all.
+- `--to`: a person's exact name, or their Quotient ID (`0x…`). If two people share a name, the tool refuses and lists their Quotient IDs. An empty name is refused: someone listed as `(no name)` can only be named by their Quotient ID. The Owner is always included; name at least one other person. At most 64 people in all.
 - `--type`: the file's MIME type. Without it, the type comes from the extension (a small table), or `application/octet-stream`.
 - `--qr <path>`: also save the code as a PNG at that path, as a new file only you can read. The path must not exist yet (the tool refuses a file or link already there, so nobody can plant one to swap the image); a new private directory from `mktemp -d` is a good place. Nothing is written unless you ask.
 - `--json`: print one JSON object per line on stdout, and nothing else. First, when they apply, `{"event":"first-contact","serverId":…,"owner":…}` and `{"event":"first-contact-people","people":[{"username":…,"did":…}]}` (see "What quotient-seal remembers"); then `{"event":"waiting","uploadId":…,"link":…,"qrPng":…}`, then `{"event":"sealed","uploadId":…,"fileId":…}`, or `declined`, `expired`, `failed`, `stopped`, or `{"event":"error","message":…}`. `folders`, `people`, `status` and `cancel` print one event each.
