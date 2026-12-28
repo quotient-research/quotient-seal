@@ -367,7 +367,8 @@ async function uploadChunks(o, uploadId, path, total, chunkSize, count) {
     const send = async (index) => {
       const length = Math.min(chunkSize, total - index * chunkSize);
       const bytes = Buffer.alloc(length);
-      await handle.read(bytes, 0, length, index * chunkSize);
+      const { bytesRead } = await handle.read(bytes, 0, length, index * chunkSize);
+      if (bytesRead !== length) throw new Error('The temporary encrypted copy is incomplete. Try again.');
       await withRetries(o, () =>
         o.client.put(`/api/uploads/${uploadId}/chunks/${index}`, bytes, { signal: o.signal, timeoutMs: 10 * 60_000 }),
       );

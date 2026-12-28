@@ -122,6 +122,39 @@ test('a file whose size changed since it was measured is refused', async () => {
   }
 });
 
+test('a disk that takes only part of the encrypted file stops the sealing', {
+  skip: process.platform === 'win32' ? 'no file size limit to set on Windows' : false,
+}, async () => {
+  const source = join(work, 'limited.bin');
+  await writeFile(source, randomBytes(50_000));
+  const temp = await makeTempDir();
+  const script = `
+    import { encryptBody, openInput } from ${JSON.stringify(new URL('../src/body.js', import.meta.url).href)};
+    const { SOURCE: source, DEST: dest, RECIPIENT: recipient } = process.env;
+    const input = await openInput(source);
+    await encryptBody({ source: input.handle, dest, expectedSize: input.size, recipients: [recipient] });
+    console.log('encrypted');`;
+  try {
+    // A file size limit cuts a write short the way a full disk does. In sh, ulimit -f counts blocks of 512 bytes
+    // (1024 in some shells), so the limit is under 50,000 bytes either way.
+    await assert.rejects(
+      promisify(execFile)('sh', ['-c', 'ulimit -f 40 && exec "$NODE" --input-type=module -e "$SCRIPT"'], {
+        env: {
+          ...process.env,
+          NODE: process.execPath,
+          SCRIPT: script,
+          SOURCE: source,
+          DEST: join(temp.dir, 'body.age'),
+          RECIPIENT: makePerson().publicKey,
+        },
+      }),
+      /EFBIG/,
+    );
+  } finally {
+    temp.removeSync();
+  }
+});
+
 test('the file to seal is opened once, without following a symbolic link unless asked', {
   skip: process.platform === 'win32' ? 'symbolic links need privileges on Windows' : false,
 }, async () => {

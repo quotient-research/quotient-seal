@@ -31,6 +31,13 @@ before(async () => {
         return send(409, { status: 409, detail: `bad ${KEY}`, code: 'seal_request_not_waiting' });
       }
       if (req.url === '/api/slow') return setTimeout(() => send(200, { success: true, data: 1 }), 2000);
+      if (req.url === '/api/dropped' || req.url === '/api/stalled') {
+        // The headers and half of the answer, then the connection drops or goes quiet.
+        res.writeHead(200, { 'content-type': 'application/json', 'content-length': '40' });
+        return res.write('{"success":true,"da', () => {
+          if (req.url === '/api/dropped') res.destroy();
+        });
+      }
       if (req.url === '/api/not-json') {
         res.writeHead(200, { 'content-type': 'text/html' });
         return res.end('<html>');
@@ -106,7 +113,23 @@ test('requests time out', async () => {
 
 test('a response that is not the JSON envelope is refused', async () => {
   const client = createClient({ origin, accessKey: KEY });
-  await assert.rejects(client.get('/api/not-json'), HttpError);
+  await assert.rejects(client.get('/api/not-json'), { name: 'HttpError', status: 200 });
+});
+
+test('an answer cut off half way counts as no answer, so it has no status and can be tried again', async () => {
+  const client = createClient({ origin, accessKey: KEY, timeoutMs: 200 });
+  await assert.rejects(client.get('/api/dropped'), (err) => {
+    assert.ok(err instanceof HttpError);
+    assert.equal(err.status, undefined);
+    assert.match(err.message, /GET \/api\/dropped failed: couldn.t reach the Mainframe/);
+    return true;
+  });
+  await assert.rejects(client.get('/api/stalled'), (err) => {
+    assert.ok(err instanceof HttpError);
+    assert.equal(err.status, undefined);
+    assert.match(err.message, /timed out/);
+    return true;
+  });
 });
 
 test('a response larger than the limit is refused', async () => {

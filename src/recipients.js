@@ -205,6 +205,8 @@ export function chooseRecipients({
   const seen = new Set([owner.did]);
   for (const wanted of to) {
     const shown = clean(wanted);
+    // An unset variable in a script must not pick the one person the Mainframe lists without a name.
+    if (!shown) throw new Error('Say who it is for with --to (a name or 0x… Quotient ID).');
     const matches = list.filter((e) => (isDid(wanted) ? e.did === wanted.toLowerCase() : e.username === shown));
     if (matches.length === 0) {
       throw new Error(

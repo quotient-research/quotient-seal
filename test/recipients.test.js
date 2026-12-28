@@ -97,6 +97,21 @@ test('someone not in the Qfolder is refused', () => {
   );
 });
 
+test('an empty name is refused, even when one person in the Qfolder has no name', () => {
+  const { alice, bob } = folder();
+  const candidates = [
+    candidate(alice, { userId: 'u-owner', username: 'owner', isOwner: true }),
+    candidate(bob, { userId: 'u-bob', username: '\u0000' }),
+  ];
+  const base = { candidates, serverId: SERVER, origin: ORIGIN, pins: emptyPins() };
+  for (const blank of ['', '\u001b[0m']) {
+    assert.throws(() => chooseRecipients({ ...base, to: [blank] }), /Say who it is for with --to/);
+    assert.throws(() => chooseRecipients({ ...base, to: [bob.did, blank] }), /Say who it is for with --to/);
+  }
+  // Their Quotient ID still names them.
+  assert.equal(chooseRecipients({ ...base, to: [bob.did] }).recipients[1].did, bob.did);
+});
+
 test('people who cannot receive sealed files are refused, saying why', () => {
   const { candidates } = folder();
   assert.throws(

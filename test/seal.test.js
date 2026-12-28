@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -233,7 +233,10 @@ test('seals a file: the Phone finds exactly what it checks, and the tool reports
   assert.ok(out.stderr.indexOf('First time sealing') < out.stderr.indexOf('Encrypting'));
   assert.ok(out.stderr.includes(alice.did) && out.stderr.includes(bob.did));
   // The key went only in the Authorization header, and only to the fake mainframe.
-  assert.ok(mf.log.every((r) => !r.url.includes(KEY)));
+  for (const r of mf.log) {
+    assert.equal(r.authorization, `Bearer ${KEY}`);
+    assert.ok(!r.url.includes(KEY) && !r.rest.includes(KEY), `${r.method} ${r.url} has the key outside its header`);
+  }
 });
 
 test('--json prints one JSON object per event and nothing else', async () => {
@@ -337,6 +340,29 @@ test('a status check that fails right after the upload is tried again', async ()
   mf.control.failStatus = 2;
   const out = await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait']);
   assert.equal(out.code, 4, out.stderr);
+});
+
+test('a connection that drops in the middle of an answer ends neither the upload nor the wait', async () => {
+  mf.control.dropStatus = 2;
+  mf.control.onStatus = (s, polls) => {
+    if (polls === 1) mf.control.dropStatus = 2;
+    else mf.approve(s);
+  };
+  const out = await run([file, '--folder', FOLDER, '--to', 'bob']);
+  assert.equal(out.code, 0, out.stderr);
+});
+
+test('a temporary encrypted copy that lost its end is not uploaded', async () => {
+  mf.control.onChunk = () => {
+    const [dir] = readdirSync(temp);
+    truncateSync(join(temp, dir, 'body.age'), 100_000);
+  };
+  const out = await run([file, '--folder', FOLDER, '--to', 'bob', '--no-wait']);
+  assert.equal(out.code, 1);
+  assert.match(out.stderr, /temporary encrypted copy/);
+  assert.doesNotMatch(out.stdout, /quotient:\/\/seal/);
+  const [session] = mf.sessions.values();
+  assert.equal(session.state, 'failed', 'the upload was cancelled');
 });
 
 test('an upload id that is not a GUID is refused', async () => {
